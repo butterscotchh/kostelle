@@ -20,30 +20,16 @@ data class OwnerAccountUiState(
     val totalProperties: Int = 0,
     val totalRooms: Int = 0,
     val pendingApplications: Int = 0,
-    val totalRevenue: Int = 0,
-    val pendingSyncCount: Int = 0,
-    val isSyncing: Boolean = false,
-    val isSupabaseConfigured: Boolean = false,
-    val lastSyncedAtLabel: String = "",
-    val syncError: String? = null
+    val totalRevenue: Int = 0
 )
 
 class OwnerAccountViewModel : ViewModel() {
-    private val syncInfoFlow = combine(
-        KostellaRepository.pendingSyncCount,
-        KostellaRepository.syncState
-    ) { pendingCount, syncState ->
-        pendingCount to syncState
-    }
-
     val uiState: StateFlow<OwnerAccountUiState> = combine(
         KostellaRepository.userSession,
         KostellaRepository.kosList,
         KostellaRepository.applications,
-        KostellaRepository.invoices,
-        syncInfoFlow
-    ) { session, kosList, apps, invoices, syncInfo ->
-        val (pendingCount, syncState) = syncInfo
+        KostellaRepository.invoices
+    ) { session, kosList, apps, invoices ->
         OwnerAccountUiState(
             ownerName = session.fullName.ifBlank { "Pemilik Kos" },
             ownerEmail = session.email.ifBlank { "Belum masuk akun" },
@@ -56,12 +42,7 @@ class OwnerAccountViewModel : ViewModel() {
             totalProperties = kosList.size,
             totalRooms = kosList.sumOf { it.totalRooms },
             pendingApplications = apps.count { it.status == "Menunggu ACC" },
-            totalRevenue = invoices.filter { it.status == "Lunas" }.sumOf { it.totalAmount },
-            pendingSyncCount = pendingCount,
-            isSyncing = syncState.isSyncing,
-            isSupabaseConfigured = syncState.isSupabaseConfigured,
-            lastSyncedAtLabel = syncState.lastSyncedAtLabel,
-            syncError = syncState.lastError
+            totalRevenue = invoices.filter { it.status == "Lunas" }.sumOf { it.totalAmount }
         )
     }.stateIn(
         scope = viewModelScope,
@@ -91,10 +72,6 @@ class OwnerAccountViewModel : ViewModel() {
 
     fun updateProfileImage(profileImageUri: String) {
         KostellaRepository.updateProfileImage(profileImageUri)
-    }
-
-    fun triggerSyncNow() {
-        KostellaRepository.triggerBackgroundSync()
     }
 
     fun logout() {

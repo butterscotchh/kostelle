@@ -4,6 +4,7 @@ import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.auth.providers.builtin.Email
 import io.github.jan.supabase.auth.status.SessionStatus
 import io.github.jan.supabase.auth.user.UserInfo
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.serialization.json.JsonPrimitive
@@ -14,6 +15,7 @@ import kotlinx.serialization.json.put
 import org.umn.utsmap.data.local.SessionPreferences
 import org.umn.utsmap.data.repository.RegisteredAccount
 import org.umn.utsmap.data.repository.UserRole
+import java.util.concurrent.ConcurrentHashMap
 
 sealed interface AuthOutcome {
     data class Success(
@@ -33,6 +35,8 @@ class AuthRepository(
     private val remoteDataSource: SupabaseRemoteDataSource,
     private val sessionPreferences: SessionPreferences
 ) {
+    private val verifiedProfileUserIds = ConcurrentHashMap.newKeySet<String>()
+
     private val client
         get() = SupabaseConfig.clientOrNull
 
@@ -68,7 +72,11 @@ class AuthRepository(
             val user = supabase.auth.currentUserOrNull()
                 ?: return AuthOutcome.Error("Sesi login tidak ditemukan. Silakan coba lagi.")
 
-            val remoteProfile = remoteDataSource.fetchProfile(user.id).getOrNull()
+            val remoteProfileResult = remoteDataSource.fetchProfile(user.id)
+            val remoteProfile = remoteProfileResult.getOrNull()
+            if (remoteProfile != null) {
+                verifiedProfileUserIds.add(user.id)
+            }
             val resolvedRole = resolveRole(user, remoteProfile, expectedRole)
             if (resolvedRole != expectedRole) {
                 runCatching { supabase.auth.signOut() }
@@ -95,7 +103,7 @@ class AuthRepository(
                 profileImageUri = remoteProfile?.profileImageUrl ?: cachedAccount?.profileImageUri.orEmpty()
             )
 
-            if (remoteProfile == null) {
+            if (remoteProfileResult.isSuccess && remoteProfile == null) {
                 remoteDataSource.upsertProfile(
                     ProfileDto(
                         id = user.id,
@@ -110,7 +118,7 @@ class AuthRepository(
                         profileImageUrl = account.profileImageUri,
                         updatedAt = System.currentTimeMillis()
                     )
-                )
+                ).onSuccess { verifiedProfileUserIds.add(user.id) }
             }
 
             sessionPreferences.saveAuthenticatedSession(
@@ -121,6 +129,7 @@ class AuthRepository(
             )
             AuthOutcome.Success(userId = user.id, account = account)
         } catch (t: Throwable) {
+            if (t is CancellationException) throw t
             AuthOutcome.Error(t.toUserFriendlyMessage())
         }
     }
@@ -182,6 +191,7 @@ class AuthRepository(
                 updatedAt = System.currentTimeMillis()
             )
             remoteDataSource.upsertProfile(profileDto)
+                .onSuccess { verifiedProfileUserIds.add(userId) }
 
             val account = RegisteredAccount(
                 email = normalizedEmail,
@@ -203,6 +213,7 @@ class AuthRepository(
             )
             AuthOutcome.Success(userId = userId, account = account)
         } catch (t: Throwable) {
+            if (t is CancellationException) throw t
             AuthOutcome.Error(t.toUserFriendlyMessage())
         }
     }
@@ -211,7 +222,11 @@ class AuthRepository(
         val email = user.email?.trim()?.lowercase().orEmpty()
         if (email.isBlank()) return null
 
-        val remoteProfile = remoteDataSource.fetchProfile(user.id).getOrNull()
+        val remoteProfileResult = remoteDataSource.fetchProfile(user.id)
+        val remoteProfile = remoteProfileResult.getOrNull()
+        if (remoteProfile != null) {
+            verifiedProfileUserIds.add(user.id)
+        }
         val role = resolveRole(user, remoteProfile, UserRole.TENANT)
         val name = remoteProfile?.fullName?.takeIf { it.isNotBlank() }
             ?: user.metadataString("full_name")
@@ -228,7 +243,7 @@ class AuthRepository(
             bio = remoteProfile?.bio.orEmpty(),
             profileImageUri = remoteProfile?.profileImageUrl.orEmpty()
         )
-        if (remoteProfile == null) {
+        if (remoteProfileResult.isSuccess && remoteProfile == null) {
             remoteDataSource.upsertProfile(
                 ProfileDto(
                     id = user.id,
@@ -243,7 +258,7 @@ class AuthRepository(
                     profileImageUrl = account.profileImageUri,
                     updatedAt = System.currentTimeMillis()
                 )
-            )
+            ).onSuccess { verifiedProfileUserIds.add(user.id) }
         }
         sessionPreferences.saveAuthenticatedSession(
             userId = user.id,
@@ -257,8 +272,14 @@ class AuthRepository(
     suspend fun ensureProfileRowExists(fallbackRole: UserRole) {
         val supabase = client ?: return
         val user = supabase.auth.currentUserOrNull() ?: return
-        val existing = remoteDataSource.fetchProfile(user.id).getOrNull()
-        if (existing != null) return
+        if (verifiedProfileUserIds.contains(user.id)) return
+
+        val existingResult = remoteDataSource.fetchProfile(user.id)
+        if (existingResult.isFailure) return
+        if (existingResult.getOrNull() != null) {
+            verifiedProfileUserIds.add(user.id)
+            return
+        }
 
         val email = user.email?.trim()?.lowercase().orEmpty()
         if (email.isBlank()) return
@@ -274,7 +295,7 @@ class AuthRepository(
                 role = role.name,
                 updatedAt = System.currentTimeMillis()
             )
-        )
+        ).onSuccess { verifiedProfileUserIds.add(user.id) }
     }
 
     suspend fun pushProfileUpdate(account: RegisteredAccount) {
@@ -294,7 +315,7 @@ class AuthRepository(
                 profileImageUrl = account.profileImageUri,
                 updatedAt = System.currentTimeMillis()
             )
-        )
+        ).onSuccess { verifiedProfileUserIds.add(userId) }
         sessionPreferences.saveAuthenticatedSession(
             userId = userId,
             email = account.email.trim().lowercase(),
@@ -304,6 +325,7 @@ class AuthRepository(
     }
 
     suspend fun signOut() {
+        verifiedProfileUserIds.clear()
         runCatching { client?.auth?.signOut() }
         sessionPreferences.clearSession()
     }

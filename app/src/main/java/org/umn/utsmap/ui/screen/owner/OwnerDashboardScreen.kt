@@ -54,6 +54,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import org.umn.utsmap.data.dummy.formatRupiah
 import org.umn.utsmap.data.model.RentalApplication
 import org.umn.utsmap.ui.components.OwnerBottomBar
+import org.umn.utsmap.ui.components.SyncProgressStrip
+import org.umn.utsmap.ui.components.SyncStatusPill
 import org.umn.utsmap.ui.theme.EarthyBrown
 import org.umn.utsmap.ui.theme.MutedGreen
 import org.umn.utsmap.ui.theme.MutedGreenDark
@@ -69,6 +71,8 @@ fun OwnerDashboardScreen(
     onTabSelected: (Int) -> Unit
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val syncState by viewModel.syncState.collectAsStateWithLifecycle()
+    val pendingSyncCount by viewModel.pendingSyncCount.collectAsStateWithLifecycle()
 
     Scaffold(
         topBar = {
@@ -83,6 +87,16 @@ fun OwnerDashboardScreen(
                         )
                     }
                 },
+                actions = {
+                    SyncStatusPill(
+                        isOnline = syncState.isOnline,
+                        isSyncing = syncState.isSyncing,
+                        isSupabaseConfigured = syncState.isSupabaseConfigured,
+                        pendingSyncCount = pendingSyncCount,
+                        workState = syncState.workState,
+                        onClick = { viewModel.requestManualSync() }
+                    )
+                },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
             )
         },
@@ -91,14 +105,22 @@ fun OwnerDashboardScreen(
         },
         containerColor = MaterialTheme.colorScheme.background
     ) { paddingValues ->
-        LazyColumn(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
-                .padding(horizontal = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-            contentPadding = PaddingValues(vertical = 16.dp)
         ) {
+            SyncProgressStrip(
+                isSyncing = syncState.isSyncing,
+                workState = syncState.workState
+            )
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                contentPadding = PaddingValues(vertical = 16.dp)
+            ) {
             item {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -294,6 +316,7 @@ fun OwnerDashboardScreen(
                     )
                 }
             }
+        }
         }
     }
 }

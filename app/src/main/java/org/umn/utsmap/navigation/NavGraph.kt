@@ -38,25 +38,12 @@ fun NavGraph(
             2 -> ScreenRoutes.Notification.route
             else -> ScreenRoutes.Account.route
         }
-        val currentRoute = navController.currentBackStackEntry?.destination?.route
-        if (currentRoute != destination) {
-            if (tabIndex == 0) {
-                val popped = navController.popBackStack(ScreenRoutes.Search.route, inclusive = false)
-                if (!popped) {
-                    navController.navigate(ScreenRoutes.Search.route) {
-                        popUpTo(navController.graph.id) { inclusive = true }
-                        launchSingleTop = true
-                    }
-                }
-            } else {
-                navController.navigate(destination) {
-                    popUpTo(ScreenRoutes.Search.route) {
-                        saveState = false
-                    }
-                    launchSingleTop = true
-                }
-            }
-        }
+        navigateToBottomTab(
+            navController = navController,
+            rootRoute = ScreenRoutes.Search.route,
+            destination = destination,
+            isRootTab = tabIndex == 0
+        )
     }
 
     val navigateToOwnerTab: (Int) -> Unit = { tabIndex ->
@@ -66,25 +53,12 @@ fun NavGraph(
             2 -> ScreenRoutes.OwnerBilling.route
             else -> ScreenRoutes.OwnerAccount.route
         }
-        val currentRoute = navController.currentBackStackEntry?.destination?.route
-        if (currentRoute != destination) {
-            if (tabIndex == 0) {
-                val popped = navController.popBackStack(ScreenRoutes.OwnerDashboard.route, inclusive = false)
-                if (!popped) {
-                    navController.navigate(ScreenRoutes.OwnerDashboard.route) {
-                        popUpTo(navController.graph.id) { inclusive = true }
-                        launchSingleTop = true
-                    }
-                }
-            } else {
-                navController.navigate(destination) {
-                    popUpTo(ScreenRoutes.OwnerDashboard.route) {
-                        saveState = false
-                    }
-                    launchSingleTop = true
-                }
-            }
-        }
+        navigateToBottomTab(
+            navController = navController,
+            rootRoute = ScreenRoutes.OwnerDashboard.route,
+            destination = destination,
+            isRootTab = tabIndex == 0
+        )
     }
 
     val openTenantLogin: () -> Unit = {
@@ -311,6 +285,32 @@ fun NavGraph(
                 },
                 onTabSelected = navigateToOwnerTab
             )
+        }
+    }
+}
+
+private fun navigateToBottomTab(
+    navController: NavHostController,
+    rootRoute: String,
+    destination: String,
+    isRootTab: Boolean
+) {
+    val currentRoute = navController.currentBackStackEntry?.destination?.route
+    if (currentRoute == destination) return
+    if (isRootTab) {
+        val popped = navController.popBackStack(rootRoute, inclusive = false)
+        if (!popped) {
+            navController.navigate(rootRoute) {
+                popUpTo(navController.graph.id) { inclusive = true }
+                launchSingleTop = true
+            }
+        }
+    } else {
+        navController.navigate(destination) {
+            popUpTo(rootRoute) {
+                saveState = false
+            }
+            launchSingleTop = true
         }
     }
 }

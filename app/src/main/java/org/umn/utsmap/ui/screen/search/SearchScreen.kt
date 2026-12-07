@@ -1,9 +1,5 @@
 package org.umn.utsmap.ui.screen.search
 
-import android.app.Activity
-import android.Manifest
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -80,14 +76,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.core.app.ActivityCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import org.umn.utsmap.location.GpsUiState
 import org.umn.utsmap.location.LocationHelper
+import org.umn.utsmap.location.rememberLocationPermissionLauncher
 import org.umn.utsmap.ui.components.KosCard
 import org.umn.utsmap.ui.components.KosMapView
 import org.umn.utsmap.ui.components.KostellaBottomBar
+import org.umn.utsmap.ui.components.SyncProgressStrip
+import org.umn.utsmap.ui.components.SyncStatusPill
 import org.umn.utsmap.ui.theme.EarthyBrown
 import org.umn.utsmap.ui.theme.MutedGreen
 import org.umn.utsmap.ui.theme.MutedGreenDark
@@ -111,31 +109,26 @@ fun SearchScreen(
     val filterState by viewModel.filterState.collectAsStateWithLifecycle()
     val gpsState by viewModel.gpsState.collectAsStateWithLifecycle()
     val userDistanceLabels by viewModel.userDistanceLabels.collectAsStateWithLifecycle()
+    val syncState by viewModel.syncState.collectAsStateWithLifecycle()
+    val pendingSyncCount by viewModel.pendingSyncCount.collectAsStateWithLifecycle()
 
     var showFilterSheet by remember { mutableStateOf(false) }
     var showMapDialog by remember { mutableStateOf(false) }
     var pendingSortNearestAfterPermission by remember { mutableStateOf(false) }
 
-    val locationPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) { result ->
-        val granted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
-            result[Manifest.permission.ACCESS_COARSE_LOCATION] == true
-        if (granted) {
+    val launchLocationPermission = rememberLocationPermissionLauncher(
+        onGranted = {
             viewModel.refreshUserLocation(context)
             if (pendingSortNearestAfterPermission) {
                 viewModel.setSortByNearest(true)
             }
-        } else {
-            val activity = context as? Activity
-            val canAskAgain = activity != null && (
-                ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.ACCESS_COARSE_LOCATION) ||
-                    ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.ACCESS_FINE_LOCATION)
-                )
-            viewModel.onLocationPermissionDenied(isPermanent = !canAskAgain)
+            pendingSortNearestAfterPermission = false
+        },
+        onDenied = { isPermanent ->
+            viewModel.onLocationPermissionDenied(isPermanent = isPermanent)
+            pendingSortNearestAfterPermission = false
         }
-        pendingSortNearestAfterPermission = false
-    }
+    )
 
     LaunchedEffect(Unit) {
         if (LocationHelper.hasLocationPermission(context) && gpsState is GpsUiState.Idle) {
@@ -149,7 +142,7 @@ fun SearchScreen(
             if (sortNearest) viewModel.setSortByNearest(true)
         } else {
             pendingSortNearestAfterPermission = sortNearest
-            locationPermissionLauncher.launch(LocationHelper.locationPermissions)
+            launchLocationPermission()
         }
     }
 
@@ -170,18 +163,38 @@ fun SearchScreen(
                 .padding(paddingValues)
                 .padding(horizontal = 20.dp, vertical = 16.dp)
         ) {
-            Text(
-                text = "Mau ngekos di mana?",
-                style = MaterialTheme.typography.titleLarge,
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold
+            SyncProgressStrip(
+                isSyncing = syncState.isSyncing,
+                workState = syncState.workState
             )
-            Text(
-                text = "Info kamar akurat dengan biaya transparan & siap huni",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 14.sp
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Mau ngekos di mana?",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Info kamar akurat dengan biaya transparan & siap huni",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 14.sp
+                    )
+                }
+                SyncStatusPill(
+                    isOnline = syncState.isOnline,
+                    isSyncing = syncState.isSyncing,
+                    isSupabaseConfigured = syncState.isSupabaseConfigured,
+                    pendingSyncCount = pendingSyncCount,
+                    workState = syncState.workState,
+                    onClick = { viewModel.requestManualSync() }
+                )
+            }
 
             Spacer(modifier = Modifier.height(14.dp))
 

@@ -1,9 +1,6 @@
 package org.umn.utsmap.ui.screen.owner
 
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -39,7 +36,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,20 +47,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import kotlinx.coroutines.launch
 import org.umn.utsmap.data.dummy.formatRupiah
 import org.umn.utsmap.data.repository.UserRole
 import org.umn.utsmap.ui.components.EditProfileBottomSheet
+import org.umn.utsmap.ui.components.NotificationPermissionPromptCard
 import org.umn.utsmap.ui.components.OwnerBottomBar
 import org.umn.utsmap.ui.components.ProfileAvatar
+import org.umn.utsmap.ui.components.ProfileInfoRow
+import org.umn.utsmap.ui.components.StatSummaryCard
+import org.umn.utsmap.ui.components.rememberImageUploadLauncher
 import org.umn.utsmap.ui.theme.EarthyBrown
 import org.umn.utsmap.ui.theme.MutedGreen
 import org.umn.utsmap.ui.theme.MutedGreenDark
 import org.umn.utsmap.ui.theme.OutlineBorder
-import androidx.compose.material.icons.filled.CloudDone
-import androidx.compose.material.icons.filled.CloudOff
-import androidx.compose.material.icons.filled.Sync
-import org.umn.utsmap.data.remote.ImageRepository
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -74,34 +69,21 @@ fun OwnerAccountScreen(
     onTabSelected: (Int) -> Unit
 ) {
     val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var showEditProfileSheet by remember { mutableStateOf(false) }
 
-    val avatarPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
-            coroutineScope.launch {
-                val uploaded = ImageRepository.saveAndUploadImage(
-                    context = context,
-                    sourceUri = uri,
-                    folder = "avatars",
-                    prefix = "pfp_owner"
-                )
-                if (uploaded != null) {
-                    viewModel.updateProfileImage(uploaded.displayPathOrUrl)
-                    val msg = if (uploaded.uploadedToRemote) {
-                        "Foto profil pemilik berhasil diunggah ke cloud"
-                    } else {
-                        "Foto profil pemilik disimpan secara lokal"
-                    }
-                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                } else {
-                    Toast.makeText(context, "Gagal menyimpan foto profil", Toast.LENGTH_SHORT).show()
-                }
-            }
+    val pickAvatar = rememberImageUploadLauncher(
+        folder = "avatars",
+        prefix = "pfp_owner",
+        errorMessage = "Gagal menyimpan foto profil"
+    ) { uploaded ->
+        viewModel.updateProfileImage(uploaded.displayPathOrUrl)
+        val msg = if (uploaded.uploadedToRemote) {
+            "Foto profil pemilik berhasil diunggah ke cloud"
+        } else {
+            "Foto profil pemilik disimpan secara lokal"
         }
+        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
     }
 
     Scaffold(
@@ -142,11 +124,7 @@ fun OwnerAccountScreen(
                         isOwner = true,
                         size = 60.dp,
                         showEditBadge = true,
-                        onClick = {
-                            avatarPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
-                        },
+                        onClick = pickAvatar,
                         modifier = Modifier.testTag("owner_profile_avatar")
                     )
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -214,12 +192,12 @@ fun OwnerAccountScreen(
                         }
                     }
                     HorizontalDivider(color = OutlineBorder)
-                    OwnerProfileInfoRow("No. Telepon", state.phoneNumber.ifBlank { "Belum diisi" })
-                    OwnerProfileInfoRow("Alamat Pengelola", state.address.ifBlank { "Belum diisi" })
-                    OwnerProfileInfoRow("Nama Usaha", state.occupationOrBusiness.ifBlank { "Belum diisi" })
-                    OwnerProfileInfoRow("Rekening Pencairan", state.emergencyOrBankInfo.ifBlank { "Belum diisi" })
+                    ProfileInfoRow("No. Telepon", state.phoneNumber.ifBlank { "Belum diisi" })
+                    ProfileInfoRow("Alamat Pengelola", state.address.ifBlank { "Belum diisi" })
+                    ProfileInfoRow("Nama Usaha", state.occupationOrBusiness.ifBlank { "Belum diisi" })
+                    ProfileInfoRow("Rekening Pencairan", state.emergencyOrBankInfo.ifBlank { "Belum diisi" })
                     if (state.bio.isNotBlank()) {
-                        OwnerProfileInfoRow("Catatan", state.bio)
+                        ProfileInfoRow("Catatan", state.bio)
                     }
                 }
             }
@@ -228,17 +206,17 @@ fun OwnerAccountScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                OwnerStatBox(
+                StatSummaryCard(
                     label = "Properti",
                     value = state.totalProperties.toString(),
                     modifier = Modifier.weight(1f)
                 )
-                OwnerStatBox(
+                StatSummaryCard(
                     label = "Total Kamar",
                     value = state.totalRooms.toString(),
                     modifier = Modifier.weight(1f)
                 )
-                OwnerStatBox(
+                StatSummaryCard(
                     label = "Menunggu ACC",
                     value = state.pendingApplications.toString(),
                     modifier = Modifier.weight(1f)
@@ -268,72 +246,7 @@ fun OwnerAccountScreen(
                 }
             }
 
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, OutlineBorder)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(
-                            imageVector = if (state.isSupabaseConfigured && state.pendingSyncCount == 0) {
-                                Icons.Default.CloudDone
-                            } else {
-                                Icons.Default.CloudOff
-                            },
-                            contentDescription = null,
-                            tint = if (state.isSupabaseConfigured && state.pendingSyncCount == 0) MutedGreen else EarthyBrown
-                        )
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = when {
-                                    !state.isSupabaseConfigured -> "Penyimpanan Lokal (Offline)"
-                                    state.isSyncing -> "Menyinkronkan ke Supabase..."
-                                    state.pendingSyncCount > 0 -> "${state.pendingSyncCount} perubahan menunggu sync"
-                                    else -> "Data Tersinkronisasi ke Cloud"
-                                },
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp
-                            )
-                            val sub = state.syncError
-                                ?: state.lastSyncedAtLabel.takeIf { it.isNotBlank() }?.let { "Terakhir sync: $it" }
-                                ?: "Semua perubahan otomatis antre saat offline"
-                            Text(
-                                text = sub,
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    if (state.isSupabaseConfigured) {
-                        TextButton(
-                            onClick = { viewModel.triggerSyncNow() },
-                            enabled = !state.isSyncing,
-                            modifier = Modifier.testTag("btn_owner_sync_now")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Sync,
-                                contentDescription = null,
-                                tint = EarthyBrown,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.size(4.dp))
-                            Text("Sync", color = EarthyBrown, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                        }
-                    }
-                }
-            }
+            NotificationPermissionPromptCard()
 
             Spacer(modifier = Modifier.height(4.dp))
 
@@ -382,46 +295,5 @@ fun OwnerAccountScreen(
                 Toast.makeText(context, "Profil pemilik kos berhasil diperbarui", Toast.LENGTH_SHORT).show()
             }
         )
-    }
-}
-
-@Composable
-private fun OwnerProfileInfoRow(label: String, value: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(text = label, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(
-            text = value,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = if (value == "Belum diisi") MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
-        )
-    }
-}
-
-@Composable
-private fun OwnerStatBox(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier
-) {
-    Card(
-        modifier = modifier,
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, OutlineBorder)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Text(text = value, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = EarthyBrown)
-            Text(text = label, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
     }
 }

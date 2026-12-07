@@ -1,11 +1,7 @@
 package org.umn.utsmap.ui.screen.detail
 
-import android.Manifest
-import android.app.Activity
 import android.content.ClipData
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
@@ -77,7 +73,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.core.app.ActivityCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.launch
@@ -85,6 +80,7 @@ import org.umn.utsmap.R
 import org.umn.utsmap.data.dummy.formatRupiah
 import org.umn.utsmap.location.GpsUiState
 import org.umn.utsmap.location.LocationHelper
+import org.umn.utsmap.location.rememberLocationPermissionLauncher
 import org.umn.utsmap.ui.components.KosMapView
 import org.umn.utsmap.ui.components.KosPhoto
 import org.umn.utsmap.ui.theme.EarthyBrown
@@ -119,23 +115,13 @@ fun DetailScreen(
         }
     }
 
-    val locationPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) { result ->
-        val granted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
-            result[Manifest.permission.ACCESS_COARSE_LOCATION] == true
-        if (granted) {
-            viewModel.refreshUserLocation(context)
-        } else {
-            val activity = context as? Activity
-            val canAskAgain = activity != null && (
-                ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.ACCESS_COARSE_LOCATION) ||
-                    ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.ACCESS_FINE_LOCATION)
-                )
-            viewModel.onLocationPermissionDenied(isPermanent = !canAskAgain)
+    val launchLocationPermission = rememberLocationPermissionLauncher(
+        onGranted = { viewModel.refreshUserLocation(context) },
+        onDenied = { isPermanent ->
+            viewModel.onLocationPermissionDenied(isPermanent = isPermanent)
             Toast.makeText(context, "Izin lokasi diperlukan untuk menghitung jarak dari posisi Anda.", Toast.LENGTH_SHORT).show()
         }
-    }
+    )
 
     val currentKos = kos ?: return
     val userCoordinates = (gpsState as? GpsUiState.Ready)?.coordinates
@@ -463,7 +449,7 @@ fun DetailScreen(
                                 if (LocationHelper.hasLocationPermission(context)) {
                                     viewModel.refreshUserLocation(context)
                                 } else {
-                                    locationPermissionLauncher.launch(LocationHelper.locationPermissions)
+                                    launchLocationPermission()
                                 }
                             },
                             modifier = Modifier

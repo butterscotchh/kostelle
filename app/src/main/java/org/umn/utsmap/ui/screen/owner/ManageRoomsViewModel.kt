@@ -14,6 +14,7 @@ import org.umn.utsmap.data.model.Invoice
 import org.umn.utsmap.data.model.Kos
 import org.umn.utsmap.data.model.RentalApplication
 import org.umn.utsmap.data.repository.KostellaRepository
+import org.umn.utsmap.data.repository.SyncUiState
 import org.umn.utsmap.location.GpsUiState
 
 data class RoomOccupantDetail(
@@ -47,6 +48,12 @@ class ManageRoomsViewModel : ViewModel() {
     val roomFilter: StateFlow<String> = _roomFilter.asStateFlow()
 
     val gpsState: StateFlow<GpsUiState> = KostellaRepository.gpsState
+    val syncState: StateFlow<SyncUiState> = KostellaRepository.syncState
+    val pendingSyncCount: StateFlow<Int> = KostellaRepository.pendingSyncCount
+
+    fun requestManualSync() {
+        KostellaRepository.requestManualSync()
+    }
 
     private val allKosDetails: StateFlow<List<OwnerKosDetail>> = combine(
         KostellaRepository.kosList,

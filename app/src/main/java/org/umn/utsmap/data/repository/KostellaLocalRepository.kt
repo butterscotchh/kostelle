@@ -40,11 +40,13 @@ class KostellaLocalRepository(
 
     val pendingSyncCount: Flow<Int> = combine(
         allKos,
+        allRoomUnits,
         allApplications,
         allInvoices,
         allNotifications
-    ) { kos, apps, invoices, notifs ->
+    ) { kos, units, apps, invoices, notifs ->
         kos.count { it.syncStatus != SyncStatus.SYNCED } +
+            units.count { it.syncStatus != SyncStatus.SYNCED } +
             apps.count { it.syncStatus != SyncStatus.SYNCED } +
             invoices.count { it.syncStatus != SyncStatus.SYNCED } +
             notifs.count { it.syncStatus != SyncStatus.SYNCED }
@@ -124,7 +126,6 @@ class KostellaLocalRepository(
             }
             roomUnitDao.insertAllRoomUnits(roomEntities)
         } else {
-            // Pastikan kamar yang sudah punya data pengajuan disetujui / tagihan menampilkan nama asli penghuni
             val knownOccupants = buildList {
                 DummyData.initialApplications
                     .filter { it.status == "Disetujui" && it.fullName.isNotBlank() }
@@ -332,17 +333,18 @@ class KostellaLocalRepository(
         roomUnitDao.markRoomUnitsDeletedByKos(kosId = kosId, syncStatus = SyncStatus.PENDING_DELETE, updatedAt = now)
     }
 
+    private fun resolvePendingStatus(existingStatus: String?, incomingStatus: String): String {
+        return if (existingStatus == SyncStatus.PENDING_CREATE) SyncStatus.PENDING_CREATE else incomingStatus
+    }
+
+    suspend fun getMaxKosId(): Int = kosDao.getMaxKosId()
+
     suspend fun upsertApplication(entity: RentalApplicationEntity) {
         val existing = applicationDao.getApplicationById(entity.id)
-        val resolvedSync = if (existing?.syncStatus == SyncStatus.PENDING_CREATE) {
-            SyncStatus.PENDING_CREATE
-        } else {
-            entity.syncStatus
-        }
         applicationDao.insertApplication(
             entity.copy(
                 uuid = existing?.uuid ?: entity.uuid,
-                syncStatus = resolvedSync,
+                syncStatus = resolvePendingStatus(existing?.syncStatus, entity.syncStatus),
                 updatedAt = System.currentTimeMillis()
             )
         )
@@ -350,15 +352,10 @@ class KostellaLocalRepository(
 
     suspend fun upsertInvoice(entity: InvoiceEntity) {
         val existing = invoiceDao.getInvoiceById(entity.invoiceId)
-        val resolvedSync = if (existing?.syncStatus == SyncStatus.PENDING_CREATE) {
-            SyncStatus.PENDING_CREATE
-        } else {
-            entity.syncStatus
-        }
         invoiceDao.insertInvoice(
             entity.copy(
                 uuid = existing?.uuid ?: entity.uuid,
-                syncStatus = resolvedSync,
+                syncStatus = resolvePendingStatus(existing?.syncStatus, entity.syncStatus),
                 updatedAt = System.currentTimeMillis()
             )
         )
@@ -369,14 +366,9 @@ class KostellaLocalRepository(
         val now = System.currentTimeMillis()
         val prepared = entities.mapIndexed { idx, entity ->
             val existing = invoiceDao.getInvoiceById(entity.invoiceId)
-            val resolvedSync = if (existing?.syncStatus == SyncStatus.PENDING_CREATE) {
-                SyncStatus.PENDING_CREATE
-            } else {
-                entity.syncStatus
-            }
             entity.copy(
                 uuid = existing?.uuid ?: entity.uuid,
-                syncStatus = resolvedSync,
+                syncStatus = resolvePendingStatus(existing?.syncStatus, entity.syncStatus),
                 updatedAt = now + idx
             )
         }
@@ -385,15 +377,10 @@ class KostellaLocalRepository(
 
     suspend fun upsertNotification(entity: NotificationEntity) {
         val existing = notificationDao.getNotificationById(entity.id)
-        val resolvedSync = if (existing?.syncStatus == SyncStatus.PENDING_CREATE) {
-            SyncStatus.PENDING_CREATE
-        } else {
-            entity.syncStatus
-        }
         notificationDao.insertNotification(
             entity.copy(
                 uuid = existing?.uuid ?: entity.uuid,
-                syncStatus = resolvedSync,
+                syncStatus = resolvePendingStatus(existing?.syncStatus, entity.syncStatus),
                 updatedAt = System.currentTimeMillis()
             )
         )

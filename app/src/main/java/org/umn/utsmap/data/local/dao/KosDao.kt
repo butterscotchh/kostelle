@@ -17,6 +17,9 @@ interface KosDao {
     @Query("SELECT COUNT(*) FROM kos")
     suspend fun getKosCount(): Int
 
+    @Query("SELECT COALESCE(MAX(id), 0) FROM kos")
+    suspend fun getMaxKosId(): Int
+
     @Query("SELECT * FROM kos WHERE id = :id LIMIT 1")
     suspend fun getKosById(id: Int): KosEntity?
 

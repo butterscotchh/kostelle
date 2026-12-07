@@ -12,10 +12,14 @@ import kotlinx.coroutines.flow.stateIn
 import org.umn.utsmap.data.model.Invoice
 import org.umn.utsmap.data.model.NotificationItem
 import org.umn.utsmap.data.repository.KostellaRepository
+import org.umn.utsmap.data.repository.SyncUiState
 
 class NotificationViewModel : ViewModel() {
     private val _selectedFilter = MutableStateFlow("Semua")
     val selectedFilter: StateFlow<String> = _selectedFilter.asStateFlow()
+
+    val syncState: StateFlow<SyncUiState> = KostellaRepository.syncState
+    val pendingSyncCount: StateFlow<Int> = KostellaRepository.pendingSyncCount
 
     val isGuest: StateFlow<Boolean> = KostellaRepository.userSession
         .map { !it.isLoggedIn }
@@ -109,5 +113,9 @@ class NotificationViewModel : ViewModel() {
 
     fun setFilter(filter: String) {
         _selectedFilter.value = filter
+    }
+
+    fun requestManualSync() {
+        KostellaRepository.requestManualSync()
     }
 }

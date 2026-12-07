@@ -1,11 +1,6 @@
 package org.umn.utsmap.ui.screen.owner
 
-import android.Manifest
-import android.app.Activity
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -45,7 +40,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,15 +52,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.app.ActivityCompat
-import kotlinx.coroutines.launch
 import org.umn.utsmap.data.dummy.formatRupiah
 import org.umn.utsmap.data.model.Kos
-import org.umn.utsmap.data.remote.ImageRepository
 import org.umn.utsmap.location.GpsUiState
 import org.umn.utsmap.location.LocationHelper
+import org.umn.utsmap.location.rememberLocationPermissionLauncher
 import org.umn.utsmap.ui.components.KosImagePreview
 import org.umn.utsmap.ui.components.KosMapView
+import org.umn.utsmap.ui.components.rememberImageUploadLauncher
 import org.umn.utsmap.ui.components.resolveKosImageRes
 import org.umn.utsmap.ui.theme.EarthyBrown
 import org.umn.utsmap.ui.theme.OutlineBorder
@@ -101,7 +94,6 @@ internal fun OwnerKosFormSheet(
     ) -> Unit
 ) {
     val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
     var name by remember { mutableStateOf(initialKos?.name ?: "") }
     var address by remember { mutableStateOf(initialKos?.address ?: "") }
     var roomType by remember { mutableStateOf(initialKos?.roomType ?: "Putri") }
@@ -120,44 +112,24 @@ internal fun OwnerKosFormSheet(
         mutableStateOf(initialKos?.facilities?.toSet() ?: setOf("AC", "Wi-Fi", "KM dalam"))
     }
 
-    val kosPhotoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
-            coroutineScope.launch {
-                val uploaded = ImageRepository.saveAndUploadImage(
-                    context = context,
-                    sourceUri = uri,
-                    folder = "kos",
-                    prefix = "kos"
-                )
-                if (uploaded != null) {
-                    imageUri = uploaded.displayPathOrUrl
-                } else {
-                    Toast.makeText(context, "Gagal memproses foto kos", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
+    val pickKosPhoto = rememberImageUploadLauncher(
+        folder = "kos",
+        prefix = "kos",
+        errorMessage = "Gagal memproses foto kos"
+    ) { uploaded ->
+        imageUri = uploaded.displayPathOrUrl
     }
 
-    val gpsLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) { result ->
-        val granted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
-            result[Manifest.permission.ACCESS_COARSE_LOCATION] == true
-        if (granted) {
+    val launchGpsPermission = rememberLocationPermissionLauncher(
+        onGranted = {
             fillCoordinatesFromGps = true
             onRequestGps()
-        } else {
-            val activity = context as? Activity
-            val canAskAgain = activity != null && (
-                ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.ACCESS_COARSE_LOCATION) ||
-                    ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.ACCESS_FINE_LOCATION)
-                )
-            onPermissionDenied(!canAskAgain)
+        },
+        onDenied = { isPermanent ->
+            onPermissionDenied(isPermanent)
             Toast.makeText(context, "Izin lokasi ditolak.", Toast.LENGTH_SHORT).show()
         }
-    }
+    )
 
     LaunchedEffect(gpsState, fillCoordinatesFromGps) {
         if (fillCoordinatesFromGps && gpsState is GpsUiState.Ready) {
@@ -211,11 +183,7 @@ internal fun OwnerKosFormSheet(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     OutlinedButton(
-                        onClick = {
-                            kosPhotoPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
-                        },
+                        onClick = pickKosPhoto,
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
@@ -390,7 +358,7 @@ internal fun OwnerKosFormSheet(
                             fillCoordinatesFromGps = true
                             onRequestGps()
                         } else {
-                            gpsLauncher.launch(LocationHelper.locationPermissions)
+                            launchGpsPermission()
                         }
                     },
                     modifier = Modifier

@@ -1,7 +1,3 @@
--- Kostella Supabase Schema, Storage Bucket, Seed Data & RLS Policies (CP5)
--- Jalankan skrip ini di Supabase SQL Editor pada project Anda.
-
--- 1. Tabel Profil Pengguna (Pencari Kos & Pemilik Kos)
 create table if not exists public.profiles (
     id uuid primary key references auth.users(id) on delete cascade,
     email text unique not null,
@@ -17,7 +13,6 @@ create table if not exists public.profiles (
     created_at timestamptz not null default now()
 );
 
--- 2. Tabel Properti Kos
 create table if not exists public.kos (
     id integer primary key,
     uuid text unique not null,
@@ -47,7 +42,6 @@ create table if not exists public.kos (
     is_deleted boolean not null default false
 );
 
--- 3. Tabel Unit Kamar
 create table if not exists public.room_units (
     uuid text primary key,
     kos_id integer not null references public.kos(id) on delete cascade,
@@ -58,7 +52,6 @@ create table if not exists public.room_units (
     is_deleted boolean not null default false
 );
 
--- 4. Tabel Pengajuan Sewa
 create table if not exists public.rental_applications (
     id text primary key,
     uuid text unique not null,
@@ -82,7 +75,6 @@ create table if not exists public.rental_applications (
     is_deleted boolean not null default false
 );
 
--- 5. Tabel Tagihan Bulanan
 create table if not exists public.invoices (
     invoice_id text primary key,
     uuid text unique not null,
@@ -110,7 +102,6 @@ create table if not exists public.invoices (
     is_deleted boolean not null default false
 );
 
--- 6. Tabel Notifikasi
 create table if not exists public.notifications (
     id text primary key,
     uuid text unique not null,
@@ -125,7 +116,6 @@ create table if not exists public.notifications (
     is_deleted boolean not null default false
 );
 
--- Helper function cek role OWNER untuk RLS (cek profiles dan fallback user_metadata JWT)
 create or replace function public.is_owner()
 returns boolean
 language sql
@@ -144,7 +134,6 @@ as $$
     );
 $$;
 
--- Trigger otomatis membuat baris public.profiles setiap kali user baru terdaftar di auth.users
 create or replace function public.handle_new_auth_user()
 returns trigger
 language plpgsql
@@ -186,7 +175,6 @@ create trigger on_auth_user_created
     after insert on auth.users
     for each row execute function public.handle_new_auth_user();
 
--- Backfill profil untuk user yang terlanjur terdaftar sebelum schema/trigger dijalankan
 insert into public.profiles (id, email, full_name, role, updated_at)
 select
     u.id,
@@ -198,7 +186,6 @@ from auth.users u
 where coalesce(u.email, '') <> ''
 on conflict (id) do nothing;
 
--- Aktifkan Row-Level Security (RLS)
 alter table public.profiles enable row level security;
 alter table public.kos enable row level security;
 alter table public.room_units enable row level security;
@@ -206,7 +193,6 @@ alter table public.rental_applications enable row level security;
 alter table public.invoices enable row level security;
 alter table public.notifications enable row level security;
 
--- Kebijakan RLS: profiles
 drop policy if exists "profiles_select_own" on public.profiles;
 create policy "profiles_select_own" on public.profiles
     for select using (auth.uid() = id);
@@ -219,7 +205,6 @@ drop policy if exists "profiles_update_own" on public.profiles;
 create policy "profiles_update_own" on public.profiles
     for update using (auth.uid() = id) with check (auth.uid() = id);
 
--- Kebijakan RLS: kos (katalog publik bisa dibaca Guest & Tenant; mutasi oleh user terautentikasi/Owner)
 drop policy if exists "kos_select_public" on public.kos;
 create policy "kos_select_public" on public.kos
     for select using (true);
@@ -236,7 +221,6 @@ drop policy if exists "kos_delete_owner" on public.kos;
 create policy "kos_delete_owner" on public.kos
     for delete using (public.is_owner());
 
--- Kebijakan RLS: room_units
 drop policy if exists "room_units_select_public" on public.room_units;
 create policy "room_units_select_public" on public.room_units
     for select using (true);
@@ -245,7 +229,6 @@ drop policy if exists "room_units_write_authenticated" on public.room_units;
 create policy "room_units_write_authenticated" on public.room_units
     for all using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
 
--- Kebijakan RLS: rental_applications (upsert didukung untuk Tenant pemilik pengajuan & Owner)
 drop policy if exists "applications_select_scoped" on public.rental_applications;
 create policy "applications_select_scoped" on public.rental_applications
     for select using (
@@ -280,7 +263,6 @@ create policy "applications_update_scoped" on public.rental_applications
         or lower(email) = lower(coalesce(auth.jwt() ->> 'email', ''))
     );
 
--- Kebijakan RLS: invoices (upsert didukung untuk Owner penerbit tagihan & Tenant pemilik tagihan saat bayar)
 drop policy if exists "invoices_select_scoped" on public.invoices;
 create policy "invoices_select_scoped" on public.invoices
     for select using (
@@ -315,7 +297,6 @@ create policy "invoices_update_scoped" on public.invoices
         or lower(tenant_email) = lower(coalesce(auth.jwt() ->> 'email', ''))
     );
 
--- Kebijakan RLS: notifications
 drop policy if exists "notifications_select_scoped" on public.notifications;
 create policy "notifications_select_scoped" on public.notifications
     for select using (
@@ -332,12 +313,10 @@ drop policy if exists "notifications_update_authenticated" on public.notificatio
 create policy "notifications_update_authenticated" on public.notifications
     for update using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
 
--- Bucket Storage untuk foto profil, foto kos, KTP, dan bukti bayar
 insert into storage.buckets (id, name, public)
 values ('kostella-media', 'kostella-media', true)
 on conflict (id) do nothing;
 
--- Public bucket tidak membutuhkan policy SELECT di storage.objects (mencegah listing semua file oleh client)
 drop policy if exists "kostella_media_public_read" on storage.objects;
 
 drop policy if exists "kostella_media_auth_upload" on storage.objects;
@@ -352,7 +331,6 @@ drop policy if exists "kostella_media_auth_delete" on storage.objects;
 create policy "kostella_media_auth_delete" on storage.objects
     for delete using (bucket_id = 'kostella-media' and auth.uid() = owner);
 
--- Seed 4 kos awal agar konsisten dengan data lokal
 insert into public.kos (
     id, uuid, name, category, address, price, rating, review_count,
     distance_to_campus, facilities, image_res, image_url, price_int,

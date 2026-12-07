@@ -8,7 +8,7 @@ import org.umn.utsmap.data.remote.SupabaseRemoteDataSource
 import org.umn.utsmap.data.repository.KostellaLocalRepository
 
 class AppContainer(context: Context) {
-    private val appContext = context.applicationContext
+    val appContext: Context = context.applicationContext
 
     private val database: KostellaDatabase by lazy {
         KostellaDatabase.getDatabase(appContext)

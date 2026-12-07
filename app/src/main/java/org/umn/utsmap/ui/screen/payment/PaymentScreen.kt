@@ -57,15 +57,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import kotlinx.coroutines.launch
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material3.TextButton
+import kotlinx.coroutines.launch
 import org.umn.utsmap.R
-import org.umn.utsmap.data.remote.ImageRepository
 import org.umn.utsmap.ui.components.KosImagePreview
+import org.umn.utsmap.ui.components.rememberImageUploadLauncher
 import org.umn.utsmap.data.dummy.formatRupiah
 import org.umn.utsmap.ui.theme.EarthyBrown
 import org.umn.utsmap.ui.theme.EarthyBrownDark
@@ -88,25 +85,13 @@ fun PaymentScreen(
     val inv = viewModel.invoice
     val isPaid = viewModel.paymentStatus == "Lunas"
 
-    val proofPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
-            coroutineScope.launch {
-                val uploaded = ImageRepository.saveAndUploadImage(
-                    context = context,
-                    sourceUri = uri,
-                    folder = "payments",
-                    prefix = "proof_${inv.invoiceId}"
-                )
-                if (uploaded != null) {
-                    viewModel.updatePaymentProofUri(uploaded.displayPathOrUrl)
-                    Toast.makeText(context, "Bukti pembayaran siap dilampirkan", Toast.LENGTH_SHORT).show()
-                } else {
-                    Toast.makeText(context, "Gagal memproses bukti pembayaran", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
+    val pickProofImage = rememberImageUploadLauncher(
+        folder = "payments",
+        prefix = "proof_${inv.invoiceId}",
+        errorMessage = "Gagal memproses bukti pembayaran"
+    ) { uploaded ->
+        viewModel.updatePaymentProofUri(uploaded.displayPathOrUrl)
+        Toast.makeText(context, "Bukti pembayaran siap dilampirkan", Toast.LENGTH_SHORT).show()
     }
 
     Scaffold(
@@ -416,11 +401,7 @@ fun PaymentScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             OutlinedButton(
-                                onClick = {
-                                    proofPickerLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                    )
-                                },
+                                onClick = pickProofImage,
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(48.dp)
@@ -429,7 +410,7 @@ fun PaymentScreen(
                                 border = BorderStroke(1.dp, EarthyBrown)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.ReceiptLong,
+                                    imageVector = Icons.AutoMirrored.Filled.ReceiptLong,
                                     contentDescription = null,
                                     tint = EarthyBrown,
                                     modifier = Modifier.size(16.dp)

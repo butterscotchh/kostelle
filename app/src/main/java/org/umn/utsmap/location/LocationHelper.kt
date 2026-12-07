@@ -2,6 +2,7 @@ package org.umn.utsmap.location
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -10,6 +11,11 @@ import android.location.LocationManager
 import android.net.Uri
 import android.os.Looper
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.google.android.gms.location.LocationCallback
 import com.google.android.gms.location.LocationRequest
@@ -204,5 +210,32 @@ object LocationHelper {
         val webUri = Uri.parse("https://www.google.com/maps/search/?api=1&query=$latitude,$longitude")
         val webIntent = Intent(Intent.ACTION_VIEW, webUri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return runCatching { context.startActivity(webIntent) }.isSuccess
+    }
+}
+
+@Composable
+fun rememberLocationPermissionLauncher(
+    onGranted: () -> Unit,
+    onDenied: (isPermanent: Boolean) -> Unit
+): () -> Unit {
+    val context = LocalContext.current
+    val launcher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { result ->
+        val granted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            result[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (granted) {
+            onGranted()
+        } else {
+            val activity = context as? Activity
+            val canAskAgain = activity != null && (
+                ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.ACCESS_COARSE_LOCATION) ||
+                    ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.ACCESS_FINE_LOCATION)
+                )
+            onDenied(!canAskAgain)
+        }
+    }
+    return {
+        launcher.launch(LocationHelper.locationPermissions)
     }
 }

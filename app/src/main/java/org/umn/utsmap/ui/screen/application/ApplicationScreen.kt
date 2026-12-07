@@ -68,16 +68,11 @@ import org.umn.utsmap.data.dummy.formatRupiah
 import org.umn.utsmap.ui.components.KosPhoto
 import org.umn.utsmap.ui.theme.EarthyBrown
 import org.umn.utsmap.ui.theme.OutlineBorder
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.runtime.rememberCoroutineScope
-import kotlinx.coroutines.launch
 import org.umn.utsmap.R
-import org.umn.utsmap.data.remote.ImageRepository
 import org.umn.utsmap.ui.components.KosImagePreview
+import org.umn.utsmap.ui.components.rememberImageUploadLauncher
 import org.umn.utsmap.util.DateTimeUtils
 
 private val RENTAL_DURATIONS = listOf("1 Bulan", "3 Bulan", "6 Bulan", "12 Bulan")
@@ -90,29 +85,16 @@ fun ApplicationScreen(
     onSubmitSuccess: () -> Unit
 ) {
     val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
     val selectedKos = viewModel.selectedKos
     var showDatePicker by remember { mutableStateOf(false) }
 
-    val ktpPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
-            coroutineScope.launch {
-                val uploaded = ImageRepository.saveAndUploadImage(
-                    context = context,
-                    sourceUri = uri,
-                    folder = "ktp",
-                    prefix = "ktp"
-                )
-                if (uploaded != null) {
-                    viewModel.updateKtpImageUri(uploaded.displayPathOrUrl)
-                    Toast.makeText(context, "Foto KTP siap dilampirkan", Toast.LENGTH_SHORT).show()
-                } else {
-                    Toast.makeText(context, "Gagal memproses foto KTP", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
+    val pickKtpImage = rememberImageUploadLauncher(
+        folder = "ktp",
+        prefix = "ktp",
+        errorMessage = "Gagal memproses foto KTP"
+    ) { uploaded ->
+        viewModel.updateKtpImageUri(uploaded.displayPathOrUrl)
+        Toast.makeText(context, "Foto KTP siap dilampirkan", Toast.LENGTH_SHORT).show()
     }
 
     Scaffold(
@@ -363,11 +345,7 @@ fun ApplicationScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         OutlinedButton(
-                            onClick = {
-                                ktpPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
-                            },
+                            onClick = pickKtpImage,
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)

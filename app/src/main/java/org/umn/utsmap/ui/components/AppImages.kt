@@ -1,5 +1,9 @@
 package org.umn.utsmap.ui.components
 
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -18,6 +22,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,6 +34,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import kotlinx.coroutines.launch
+import org.umn.utsmap.data.remote.ImageRepository
+import org.umn.utsmap.data.remote.ImageUploadResult
 import org.umn.utsmap.ui.theme.EarthyBrown
 import org.umn.utsmap.ui.theme.OutlineBorder
 import org.umn.utsmap.util.ImageStorageHelper
@@ -153,5 +161,38 @@ fun ProfileAvatar(
                 )
             }
         }
+    }
+}
+
+@Composable
+fun rememberImageUploadLauncher(
+    folder: String,
+    prefix: String,
+    errorMessage: String,
+    onUploaded: (ImageUploadResult) -> Unit
+): () -> Unit {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    val launcher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            coroutineScope.launch {
+                val uploaded = ImageRepository.saveAndUploadImage(
+                    context = context,
+                    sourceUri = uri,
+                    folder = folder,
+                    prefix = prefix
+                )
+                if (uploaded != null) {
+                    onUploaded(uploaded)
+                } else {
+                    Toast.makeText(context, errorMessage, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+    return {
+        launcher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
     }
 }

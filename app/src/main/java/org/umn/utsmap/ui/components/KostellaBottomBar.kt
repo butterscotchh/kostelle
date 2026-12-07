@@ -17,9 +17,25 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import org.umn.utsmap.ui.theme.EarthyBrown
 import org.umn.utsmap.ui.theme.TextSecondary
+
+private data class TenantNavTab(
+    val index: Int,
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val testTag: String
+)
+
+private val TENANT_NAV_TABS = listOf(
+    TenantNavTab(0, "Cari", Icons.Filled.Search, Icons.Outlined.Search, "nav_tab_cari"),
+    TenantNavTab(1, "Sewa", Icons.Filled.Home, Icons.Outlined.Home, "nav_tab_sewa"),
+    TenantNavTab(2, "Tagihan", Icons.AutoMirrored.Filled.ReceiptLong, Icons.AutoMirrored.Outlined.ReceiptLong, "nav_tab_tagihan"),
+    TenantNavTab(3, "Akun", Icons.Filled.Person, Icons.Outlined.Person, "nav_tab_akun")
+)
 
 @Composable
 fun KostellaBottomBar(selectedTab: Int, onTabSelected: (Int) -> Unit) {
@@ -34,57 +50,21 @@ fun KostellaBottomBar(selectedTab: Int, onTabSelected: (Int) -> Unit) {
     NavigationBar(
         containerColor = MaterialTheme.colorScheme.surface
     ) {
-        NavigationBarItem(
-            icon = {
-                Icon(
-                    imageVector = if (selectedTab == 0) Icons.Filled.Search else Icons.Outlined.Search,
-                    contentDescription = "Cari"
-                )
-            },
-            label = { Text("Cari") },
-            selected = selectedTab == 0,
-            onClick = { onTabSelected(0) },
-            modifier = Modifier.testTag("nav_tab_cari"),
-            colors = itemColors
-        )
-        NavigationBarItem(
-            icon = {
-                Icon(
-                    imageVector = if (selectedTab == 1) Icons.Filled.Home else Icons.Outlined.Home,
-                    contentDescription = "Sewa"
-                )
-            },
-            label = { Text("Sewa") },
-            selected = selectedTab == 1,
-            onClick = { onTabSelected(1) },
-            modifier = Modifier.testTag("nav_tab_sewa"),
-            colors = itemColors
-        )
-        NavigationBarItem(
-            icon = {
-                Icon(
-                    imageVector = if (selectedTab == 2) Icons.AutoMirrored.Filled.ReceiptLong else Icons.AutoMirrored.Outlined.ReceiptLong,
-                    contentDescription = "Tagihan"
-                )
-            },
-            label = { Text("Tagihan") },
-            selected = selectedTab == 2,
-            onClick = { onTabSelected(2) },
-            modifier = Modifier.testTag("nav_tab_tagihan"),
-            colors = itemColors
-        )
-        NavigationBarItem(
-            icon = {
-                Icon(
-                    imageVector = if (selectedTab == 3) Icons.Filled.Person else Icons.Outlined.Person,
-                    contentDescription = "Akun"
-                )
-            },
-            label = { Text("Akun") },
-            selected = selectedTab == 3,
-            onClick = { onTabSelected(3) },
-            modifier = Modifier.testTag("nav_tab_akun"),
-            colors = itemColors
-        )
+        TENANT_NAV_TABS.forEach { tab ->
+            val selected = selectedTab == tab.index
+            NavigationBarItem(
+                icon = {
+                    Icon(
+                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                        contentDescription = tab.label
+                    )
+                },
+                label = { Text(tab.label) },
+                selected = selected,
+                onClick = { onTabSelected(tab.index) },
+                modifier = Modifier.testTag(tab.testTag),
+                colors = itemColors
+            )
+        }
     }
 }

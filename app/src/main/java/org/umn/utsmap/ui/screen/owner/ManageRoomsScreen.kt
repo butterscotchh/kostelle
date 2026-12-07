@@ -71,6 +71,8 @@ import org.umn.utsmap.data.dummy.formatRupiah
 import org.umn.utsmap.data.model.Kos
 import org.umn.utsmap.ui.components.KosPhoto
 import org.umn.utsmap.ui.components.OwnerBottomBar
+import org.umn.utsmap.ui.components.SyncProgressStrip
+import org.umn.utsmap.ui.components.SyncStatusPill
 import org.umn.utsmap.ui.theme.EarthyBrown
 import org.umn.utsmap.ui.theme.EarthyBrownDark
 import org.umn.utsmap.ui.theme.MutedGreen
@@ -96,6 +98,8 @@ fun ManageRoomsScreen(
     val selectedKosDetail by viewModel.selectedKosDetail.collectAsStateWithLifecycle()
     val roomFilter by viewModel.roomFilter.collectAsStateWithLifecycle()
     val gpsState by viewModel.gpsState.collectAsStateWithLifecycle()
+    val syncState by viewModel.syncState.collectAsStateWithLifecycle()
+    val pendingSyncCount by viewModel.pendingSyncCount.collectAsStateWithLifecycle()
 
     var showEditorSheet by remember { mutableStateOf(false) }
     var editingKos by remember { mutableStateOf<Kos?>(null) }
@@ -150,6 +154,15 @@ fun ManageRoomsScreen(
                         ) {
                             Icon(Icons.Default.Delete, contentDescription = "Hapus kos", tint = TerracottaError)
                         }
+                    } else {
+                        SyncStatusPill(
+                            isOnline = syncState.isOnline,
+                            isSyncing = syncState.isSyncing,
+                            isSupabaseConfigured = syncState.isSupabaseConfigured,
+                            pendingSyncCount = pendingSyncCount,
+                            workState = syncState.workState,
+                            onClick = { viewModel.requestManualSync() }
+                        )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
@@ -176,28 +189,34 @@ fun ManageRoomsScreen(
         containerColor = MaterialTheme.colorScheme.background
     ) { paddingValues ->
         val activeDetail = selectedKosDetail
-        if (activeDetail != null) {
-            OwnerKosDetailView(
-                detail = activeDetail,
-                roomFilter = roomFilter,
-                onRoomFilterSelected = { viewModel.setRoomFilter(it) },
-                onRoomClick = { room -> roomToEdit = room },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(paddingValues)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(paddingValues)
+        ) {
+            SyncProgressStrip(
+                isSyncing = syncState.isSyncing,
+                workState = syncState.workState
             )
-        } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(paddingValues)
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
+            if (activeDetail != null) {
+                OwnerKosDetailView(
+                    detail = activeDetail,
+                    roomFilter = roomFilter,
+                    onRoomFilterSelected = { viewModel.setRoomFilter(it) },
+                    onRoomClick = { room -> roomToEdit = room },
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .widthIn(max = 600.dp),
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .widthIn(max = 600.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     OutlinedTextField(
@@ -266,6 +285,7 @@ fun ManageRoomsScreen(
                         }
                     }
                 }
+            }
             }
         }
     }

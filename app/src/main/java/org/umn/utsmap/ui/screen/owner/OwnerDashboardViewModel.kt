@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import org.umn.utsmap.data.model.RentalApplication
 import org.umn.utsmap.data.repository.KostellaRepository
+import org.umn.utsmap.data.repository.SyncUiState
 import org.umn.utsmap.util.DateTimeUtils
 
 data class MonthlyCashflowPoint(
@@ -28,6 +29,9 @@ data class OwnerDashboardUiState(
 )
 
 class OwnerDashboardViewModel : ViewModel() {
+    val syncState: StateFlow<SyncUiState> = KostellaRepository.syncState
+    val pendingSyncCount: StateFlow<Int> = KostellaRepository.pendingSyncCount
+
     val uiState: StateFlow<OwnerDashboardUiState> = combine(
         KostellaRepository.userSession,
         KostellaRepository.kosList,
@@ -79,5 +83,9 @@ class OwnerDashboardViewModel : ViewModel() {
 
     fun rejectApplication(applicationId: String) {
         KostellaRepository.rejectApplication(applicationId)
+    }
+
+    fun requestManualSync() {
+        KostellaRepository.requestManualSync()
     }
 }

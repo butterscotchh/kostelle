@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import org.umn.utsmap.data.model.Kos
 import org.umn.utsmap.data.repository.KostellaRepository
+import org.umn.utsmap.data.repository.SyncUiState
 import org.umn.utsmap.location.GpsUiState
 import org.umn.utsmap.location.LocationHelper
 import org.umn.utsmap.location.UserCoordinates
@@ -78,6 +79,8 @@ class SearchViewModel : ViewModel() {
     val filterState: StateFlow<SearchFilterState> = _filterState.asStateFlow()
 
     val gpsState: StateFlow<GpsUiState> = KostellaRepository.gpsState
+    val syncState: StateFlow<SyncUiState> = KostellaRepository.syncState
+    val pendingSyncCount: StateFlow<Int> = KostellaRepository.pendingSyncCount
 
     val kosList: StateFlow<List<Kos>> = combine(
         KostellaRepository.kosList,
@@ -164,5 +167,9 @@ class SearchViewModel : ViewModel() {
 
     fun toggleFavorite(kosId: Int) {
         KostellaRepository.toggleFavorite(kosId)
+    }
+
+    fun requestManualSync() {
+        KostellaRepository.requestManualSync()
     }
 }

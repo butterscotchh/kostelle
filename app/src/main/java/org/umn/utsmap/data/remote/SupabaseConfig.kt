@@ -9,6 +9,7 @@ import io.github.jan.supabase.storage.Storage
 import io.ktor.client.engine.android.Android
 import kotlinx.serialization.json.Json
 import org.umn.utsmap.BuildConfig
+import kotlin.time.Duration.Companion.seconds
 
 object SupabaseConfig {
     const val STORAGE_BUCKET = "kostella-media"
@@ -40,7 +41,11 @@ object SupabaseConfig {
                     supabaseKey = supabaseAnonKey
                 ) {
                     defaultSerializer = KotlinXSerializer(jsonConfig)
-                    httpEngine = Android.create()
+                    requestTimeout = 30.seconds
+                    httpEngine = Android.create {
+                        connectTimeout = 30_000
+                        socketTimeout = 30_000
+                    }
                     install(Auth) {
                         autoLoadFromStorage = true
                         alwaysAutoRefresh = true

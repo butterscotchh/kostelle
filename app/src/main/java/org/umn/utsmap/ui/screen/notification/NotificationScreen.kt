@@ -50,6 +50,9 @@ import org.umn.utsmap.data.model.Invoice
 import org.umn.utsmap.ui.components.GuestGateCard
 import org.umn.utsmap.ui.components.KostellaBottomBar
 import org.umn.utsmap.ui.components.NotificationCard
+import org.umn.utsmap.ui.components.NotificationPermissionPromptCard
+import org.umn.utsmap.ui.components.SyncProgressStrip
+import org.umn.utsmap.ui.components.SyncStatusPill
 import org.umn.utsmap.ui.theme.EarthyBrown
 import org.umn.utsmap.ui.theme.MutedGreen
 import org.umn.utsmap.ui.theme.MutedGreenDark
@@ -77,6 +80,8 @@ fun NotificationScreen(
     val allInvoicesCount by viewModel.totalInvoiceCount.collectAsStateWithLifecycle()
     val unpaidInvoicesCount by viewModel.unpaidInvoiceCount.collectAsStateWithLifecycle()
     val notifications by viewModel.myNotifications.collectAsStateWithLifecycle()
+    val syncState by viewModel.syncState.collectAsStateWithLifecycle()
+    val pendingSyncCount by viewModel.pendingSyncCount.collectAsStateWithLifecycle()
 
     Scaffold(
         topBar = {
@@ -90,6 +95,16 @@ fun NotificationScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                },
+                actions = {
+                    SyncStatusPill(
+                        isOnline = syncState.isOnline,
+                        isSyncing = syncState.isSyncing,
+                        isSupabaseConfigured = syncState.isSupabaseConfigured,
+                        pendingSyncCount = pendingSyncCount,
+                        workState = syncState.workState,
+                        onClick = { viewModel.requestManualSync() }
+                    )
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
             )
@@ -114,15 +129,26 @@ fun NotificationScreen(
                 modifier = Modifier.padding(paddingValues)
             )
         } else {
-            LazyColumn(
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(paddingValues)
-                    .padding(horizontal = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = PaddingValues(vertical = 12.dp)
             ) {
-                item {
+                SyncProgressStrip(
+                    isSyncing = syncState.isSyncing,
+                    workState = syncState.workState
+                )
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(vertical = 12.dp)
+                ) {
+                    item {
+                        NotificationPermissionPromptCard()
+                    }
+                    item {
                     if (activeBill != null) {
                         val bill = activeBill!!
                         Card(
@@ -346,6 +372,7 @@ fun NotificationScreen(
                         )
                     }
                 }
+            }
             }
         }
     }

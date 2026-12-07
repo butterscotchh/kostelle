@@ -17,11 +17,27 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import org.umn.utsmap.ui.theme.EarthyBrown
 import org.umn.utsmap.ui.theme.TextSecondary
+
+private data class OwnerNavTab(
+    val index: Int,
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val testTag: String
+)
+
+private val OWNER_NAV_TABS = listOf(
+    OwnerNavTab(0, "Beranda", Icons.Filled.Dashboard, Icons.Outlined.Dashboard, "owner_tab_dashboard"),
+    OwnerNavTab(1, "Kamar", Icons.Filled.Bed, Icons.Outlined.Bed, "owner_tab_kamar"),
+    OwnerNavTab(2, "Tagihan", Icons.AutoMirrored.Filled.ReceiptLong, Icons.AutoMirrored.Outlined.ReceiptLong, "owner_tab_tagihan"),
+    OwnerNavTab(3, "Akun", Icons.Filled.Person, Icons.Outlined.Person, "owner_tab_akun")
+)
 
 @Composable
 fun OwnerBottomBar(selectedTab: Int, onTabSelected: (Int) -> Unit) {
@@ -36,65 +52,29 @@ fun OwnerBottomBar(selectedTab: Int, onTabSelected: (Int) -> Unit) {
     NavigationBar(
         containerColor = MaterialTheme.colorScheme.surface
     ) {
-        NavigationBarItem(
-            icon = {
-                Icon(
-                    imageVector = if (selectedTab == 0) Icons.Filled.Dashboard else Icons.Outlined.Dashboard,
-                    contentDescription = "Beranda"
-                )
-            },
-            label = {
-                Text("Beranda", fontSize = 11.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-            },
-            selected = selectedTab == 0,
-            onClick = { onTabSelected(0) },
-            modifier = Modifier.testTag("owner_tab_dashboard"),
-            colors = itemColors
-        )
-        NavigationBarItem(
-            icon = {
-                Icon(
-                    imageVector = if (selectedTab == 1) Icons.Filled.Bed else Icons.Outlined.Bed,
-                    contentDescription = "Kamar"
-                )
-            },
-            label = {
-                Text("Kamar", fontSize = 11.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-            },
-            selected = selectedTab == 1,
-            onClick = { onTabSelected(1) },
-            modifier = Modifier.testTag("owner_tab_kamar"),
-            colors = itemColors
-        )
-        NavigationBarItem(
-            icon = {
-                Icon(
-                    imageVector = if (selectedTab == 2) Icons.AutoMirrored.Filled.ReceiptLong else Icons.AutoMirrored.Outlined.ReceiptLong,
-                    contentDescription = "Tagihan"
-                )
-            },
-            label = {
-                Text("Tagihan", fontSize = 11.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-            },
-            selected = selectedTab == 2,
-            onClick = { onTabSelected(2) },
-            modifier = Modifier.testTag("owner_tab_tagihan"),
-            colors = itemColors
-        )
-        NavigationBarItem(
-            icon = {
-                Icon(
-                    imageVector = if (selectedTab == 3) Icons.Filled.Person else Icons.Outlined.Person,
-                    contentDescription = "Akun"
-                )
-            },
-            label = {
-                Text("Akun", fontSize = 11.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-            },
-            selected = selectedTab == 3,
-            onClick = { onTabSelected(3) },
-            modifier = Modifier.testTag("owner_tab_akun"),
-            colors = itemColors
-        )
+        OWNER_NAV_TABS.forEach { tab ->
+            val selected = selectedTab == tab.index
+            NavigationBarItem(
+                icon = {
+                    Icon(
+                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                        contentDescription = tab.label
+                    )
+                },
+                label = {
+                    Text(
+                        text = tab.label,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                selected = selected,
+                onClick = { onTabSelected(tab.index) },
+                modifier = Modifier.testTag(tab.testTag),
+                colors = itemColors
+            )
+        }
     }
 }
