@@ -40,4 +40,15 @@ class LocationDistanceTest {
         assertEquals(3, sorted.first().id)
         assertEquals(4, sorted.last().id)
     }
+
+    @Test
+    fun dummyKos_allHaveDistinctValidCoordinates() {
+        val coords = DummyData.kosList.map { it.latitude to it.longitude }
+        assertEquals(4, coords.size)
+        assertEquals(4, coords.toSet().size)
+        coords.forEach { (lat, lng) ->
+            assertTrue(lat in -11.0..6.0)
+            assertTrue(lng in 95.0..141.0)
+        }
+    }
 }

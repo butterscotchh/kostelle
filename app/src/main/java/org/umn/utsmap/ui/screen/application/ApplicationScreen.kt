@@ -65,7 +65,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import org.umn.utsmap.data.dummy.formatRupiah
-import org.umn.utsmap.ui.components.resolveKosImageRes
+import org.umn.utsmap.ui.components.KosPhoto
 import org.umn.utsmap.ui.theme.EarthyBrown
 import org.umn.utsmap.ui.theme.OutlineBorder
 import org.umn.utsmap.util.DateTimeUtils
@@ -171,8 +171,10 @@ fun ApplicationScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Image(
-                        painter = painterResource(id = resolveKosImageRes(selectedKos.id, selectedKos.imageRes)),
+                    KosPhoto(
+                        kosId = selectedKos.id,
+                        imageRes = selectedKos.imageRes,
+                        imageUri = selectedKos.imageUri,
                         contentDescription = selectedKos.name,
                         modifier = Modifier
                             .size(64.dp)

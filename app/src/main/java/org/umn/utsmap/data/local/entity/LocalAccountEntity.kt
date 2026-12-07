@@ -13,6 +13,7 @@ data class LocalAccountEntity(
     val occupationOrBusiness: String = "",
     val emergencyOrBankInfo: String = "",
     val bio: String = "",
+    val profileImageUri: String = "",
     val isActiveSession: Boolean = false,
     val updatedAt: Long = System.currentTimeMillis()
 )

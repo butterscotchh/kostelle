@@ -11,6 +11,7 @@ data class Kos(
     val distanceToCampus: String,
     val facilities: List<String>,
     val imageRes: String,
+    val imageUri: String = "",
     val priceInt: Int = 1200000,
     val electricityFee: Int = 100000,
     val waterFee: Int = 50000,

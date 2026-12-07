@@ -9,6 +9,8 @@ import kotlinx.coroutines.flow.stateIn
 import org.umn.utsmap.data.model.Kos
 import org.umn.utsmap.data.repository.KostellaRepository
 import org.umn.utsmap.data.repository.UserRole
+import org.umn.utsmap.location.GpsUiState
+import org.umn.utsmap.location.LocationHelper
 
 data class AccountUiState(
     val isGuest: Boolean = true,
@@ -19,8 +21,10 @@ data class AccountUiState(
     val occupationOrBusiness: String = "",
     val emergencyOrBankInfo: String = "",
     val bio: String = "",
+    val profileImageUri: String = "",
     val activeRole: UserRole = UserRole.TENANT,
     val favoriteKos: List<Kos> = emptyList(),
+    val favoriteDistanceLabels: Map<Int, String> = emptyMap(),
     val activeApplicationCount: Int = 0,
     val unpaidInvoiceCount: Int = 0
 )
@@ -30,9 +34,25 @@ class AccountViewModel : ViewModel() {
         KostellaRepository.userSession,
         KostellaRepository.kosList,
         KostellaRepository.applications,
-        KostellaRepository.invoices
-    ) { session, kosList, apps, invoices ->
+        KostellaRepository.invoices,
+        KostellaRepository.gpsState
+    ) { session, kosList, apps, invoices, gps ->
         val isGuest = !session.isLoggedIn
+        val favoriteKos = kosList.filter { it.isFavorite }
+        val coords = (gps as? GpsUiState.Ready)?.coordinates
+        val distanceLabels = if (coords != null) {
+            favoriteKos.associate { kos ->
+                val meters = LocationHelper.calculateDistanceMeters(
+                    coords.latitude,
+                    coords.longitude,
+                    kos.latitude,
+                    kos.longitude
+                )
+                kos.id to LocationHelper.formatDistanceLabel(meters)
+            }
+        } else {
+            emptyMap()
+        }
         AccountUiState(
             isGuest = isGuest,
             userName = if (isGuest) "Guest" else session.fullName.ifBlank { "Penghuni Kos" },
@@ -42,8 +62,10 @@ class AccountViewModel : ViewModel() {
             occupationOrBusiness = if (isGuest) "" else session.occupationOrBusiness,
             emergencyOrBankInfo = if (isGuest) "" else session.emergencyOrBankInfo,
             bio = if (isGuest) "" else session.bio,
+            profileImageUri = if (isGuest) "" else session.profileImageUri,
             activeRole = if (session.role == UserRole.NONE) UserRole.TENANT else session.role,
-            favoriteKos = kosList.filter { it.isFavorite },
+            favoriteKos = favoriteKos,
+            favoriteDistanceLabels = distanceLabels,
             activeApplicationCount = if (isGuest) 0 else apps.count {
                 it.email.equals(session.email.trim(), ignoreCase = true)
             },
@@ -63,7 +85,8 @@ class AccountViewModel : ViewModel() {
         address: String,
         occupationOrBusiness: String,
         emergencyOrBankInfo: String,
-        bio: String
+        bio: String,
+        profileImageUri: String? = null
     ) {
         KostellaRepository.updateProfile(
             fullName = fullName,
@@ -71,8 +94,13 @@ class AccountViewModel : ViewModel() {
             address = address,
             occupationOrBusiness = occupationOrBusiness,
             emergencyOrBankInfo = emergencyOrBankInfo,
-            bio = bio
+            bio = bio,
+            profileImageUri = profileImageUri
         )
+    }
+
+    fun updateProfileImage(profileImageUri: String) {
+        KostellaRepository.updateProfileImage(profileImageUri)
     }
 
     fun logoutToLanding() {

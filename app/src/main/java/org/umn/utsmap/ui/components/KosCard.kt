@@ -2,7 +2,6 @@ package org.umn.utsmap.ui.components
 
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -37,7 +36,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -92,10 +90,10 @@ fun KosCard(
                     .fillMaxWidth()
                     .height(180.dp)
             ) {
-                val imageResId = resolveKosImageRes(kos.id, kos.imageRes)
-
-                Image(
-                    painter = painterResource(id = imageResId),
+                KosPhoto(
+                    kosId = kos.id,
+                    imageRes = kos.imageRes,
+                    imageUri = kos.imageUri,
                     contentDescription = kos.name,
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop

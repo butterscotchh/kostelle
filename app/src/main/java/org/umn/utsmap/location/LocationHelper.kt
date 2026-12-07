@@ -8,11 +8,18 @@ import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationManager
 import android.net.Uri
+import android.os.Looper
 import android.provider.Settings
 import androidx.core.content.ContextCompat
+import com.google.android.gms.location.LocationCallback
+import com.google.android.gms.location.LocationRequest
+import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.text.NumberFormat
 import java.util.Locale
@@ -103,6 +110,33 @@ object LocationHelper {
 
         return resolved?.let {
             UserCoordinates(latitude = it.latitude, longitude = it.longitude)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun observeLocationUpdates(context: Context): Flow<UserCoordinates> = callbackFlow {
+        if (!hasLocationPermission(context)) {
+            close()
+            return@callbackFlow
+        }
+        val client = LocationServices.getFusedLocationProviderClient(context)
+        val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 5_000L)
+            .setMinUpdateIntervalMillis(2_500L)
+            .setMinUpdateDistanceMeters(10f)
+            .build()
+
+        val callback = object : LocationCallback() {
+            override fun onLocationResult(result: LocationResult) {
+                val location = result.lastLocation ?: return
+                trySend(UserCoordinates(latitude = location.latitude, longitude = location.longitude))
+            }
+        }
+
+        client.requestLocationUpdates(request, callback, Looper.getMainLooper())
+            .addOnFailureListener { close() }
+
+        awaitClose {
+            client.removeLocationUpdates(callback)
         }
     }
 

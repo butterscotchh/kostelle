@@ -1,5 +1,10 @@
 package org.umn.utsmap.ui.components
 
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -7,32 +12,44 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import org.umn.utsmap.data.repository.UserRole
 import org.umn.utsmap.ui.theme.EarthyBrown
+import org.umn.utsmap.ui.theme.OutlineBorder
+import org.umn.utsmap.util.ImageStorageHelper
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -45,6 +62,7 @@ fun EditProfileBottomSheet(
     initialOccupationOrBusiness: String,
     initialEmergencyOrBankInfo: String,
     initialBio: String,
+    initialProfileImageUri: String = "",
     onDismiss: () -> Unit,
     onSave: (
         fullName: String,
@@ -52,10 +70,13 @@ fun EditProfileBottomSheet(
         address: String,
         occupationOrBusiness: String,
         emergencyOrBankInfo: String,
-        bio: String
+        bio: String,
+        profileImageUri: String
     ) -> Unit
 ) {
     val isOwner = role == UserRole.OWNER
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
 
     var fullName by remember(initialFullName) { mutableStateOf(initialFullName) }
     var phoneNumber by remember(initialPhoneNumber) { mutableStateOf(initialPhoneNumber) }
@@ -67,6 +88,22 @@ fun EditProfileBottomSheet(
         mutableStateOf(initialEmergencyOrBankInfo)
     }
     var bio by remember(initialBio) { mutableStateOf(initialBio) }
+    var profileImageUri by remember(initialProfileImageUri) { mutableStateOf(initialProfileImageUri) }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            coroutineScope.launch {
+                val savedPath = ImageStorageHelper.copyUriToInternalStorage(context, uri, "pfp")
+                if (savedPath != null) {
+                    profileImageUri = savedPath
+                } else {
+                    Toast.makeText(context, "Gagal memproses foto profil", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
 
     val isPhoneValid = phoneNumber.isBlank() || (phoneNumber.length >= 9 && phoneNumber.all { it.isDigit() })
     val canSave = fullName.isNotBlank() && isPhoneValid
@@ -87,6 +124,61 @@ fun EditProfileBottomSheet(
                 fontWeight = FontWeight.Bold,
                 fontSize = 18.sp
             )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                ProfileAvatar(
+                    imageUri = profileImageUri,
+                    isOwner = isOwner,
+                    size = 68.dp,
+                    showEditBadge = true,
+                    onClick = {
+                        photoPickerLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    }
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
+                    OutlinedButton(
+                        onClick = {
+                            photoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, OutlineBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                            .testTag("btn_pick_profile_photo")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PhotoCamera,
+                            contentDescription = null,
+                            tint = EarthyBrown,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (profileImageUri.isBlank()) "Upload Foto Profil" else "Ganti Foto Profil",
+                            color = EarthyBrown,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    if (profileImageUri.isNotBlank()) {
+                        TextButton(
+                            onClick = { profileImageUri = "" },
+                            modifier = Modifier.align(Alignment.Start)
+                        ) {
+                            Text("Hapus foto profil", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            }
 
             OutlinedTextField(
                 value = email,
@@ -205,7 +297,8 @@ fun EditProfileBottomSheet(
                             address,
                             occupationOrBusiness,
                             emergencyOrBankInfo,
-                            bio
+                            bio,
+                            profileImageUri
                         )
                     },
                     enabled = canSave,

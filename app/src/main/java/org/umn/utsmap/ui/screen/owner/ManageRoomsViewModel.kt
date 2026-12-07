@@ -74,7 +74,8 @@ class ManageRoomsViewModel : ViewModel() {
         distanceToCampus: String,
         facilities: List<String>,
         latitude: Double? = null,
-        longitude: Double? = null
+        longitude: Double? = null,
+        imageUri: String? = null
     ) {
         KostellaRepository.addOrUpdateKos(
             editingId = editingId,
@@ -90,7 +91,8 @@ class ManageRoomsViewModel : ViewModel() {
             distanceToCampus = distanceToCampus,
             facilities = facilities,
             latitude = latitude,
-            longitude = longitude
+            longitude = longitude,
+            imageUri = imageUri
         )
     }
 

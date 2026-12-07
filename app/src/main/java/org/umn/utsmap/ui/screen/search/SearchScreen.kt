@@ -5,7 +5,6 @@ import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -20,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
@@ -73,19 +74,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.app.ActivityCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import org.umn.utsmap.R
 import org.umn.utsmap.location.GpsUiState
 import org.umn.utsmap.location.LocationHelper
 import org.umn.utsmap.ui.components.KosCard
+import org.umn.utsmap.ui.components.KosMapView
 import org.umn.utsmap.ui.components.KostellaBottomBar
 import org.umn.utsmap.ui.theme.EarthyBrown
 import org.umn.utsmap.ui.theme.MutedGreen
@@ -509,8 +510,17 @@ fun SearchScreen(
     }
 
     if (showMapDialog) {
-        Dialog(onDismissRequest = { showMapDialog = false }) {
+        var selectedMapKosId by remember(kosList) { mutableStateOf<Int?>(null) }
+        val userCoordinates = (gpsState as? GpsUiState.Ready)?.coordinates
+
+        Dialog(
+            onDismissRequest = { showMapDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
             Card(
+                modifier = Modifier
+                    .fillMaxWidth(0.94f)
+                    .padding(vertical = 20.dp),
                 shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {
@@ -523,40 +533,76 @@ fun SearchScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Lokasi Kos Sekitar Kampus", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Peta Lokasi Kos", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            Text(
+                                text = if (userCoordinates != null) {
+                                    "Menampilkan ${kosList.size} kos & posisi GPS Anda"
+                                } else {
+                                    "Aktifkan GPS untuk melihat jarak aktual"
+                                },
+                                fontSize = 11.sp,
+                                color = if (userCoordinates != null) MutedGreenDark else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (userCoordinates == null) {
+                            TextButton(onClick = { requestLocationOrRefresh(false) }) {
+                                Text("Aktifkan GPS", color = EarthyBrown, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
                         IconButton(onClick = { showMapDialog = false }) {
                             Icon(Icons.Default.Close, contentDescription = "Tutup peta")
                         }
                     }
 
-                    Image(
-                        painter = painterResource(id = R.drawable.map),
-                        contentDescription = "Peta Lokasi Kos",
+                    KosMapView(
+                        kosList = kosList,
+                        userCoordinates = userCoordinates,
+                        selectedKosId = selectedMapKosId,
+                        isSingleKosMode = false,
+                        onKosMarkerClick = { clicked ->
+                            selectedMapKosId = clicked.id
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(180.dp)
-                            .clip(RoundedCornerShape(12.dp)),
-                        contentScale = ContentScale.Crop
+                            .height(240.dp)
+                            .clip(RoundedCornerShape(12.dp))
                     )
 
                     Text(
-                        text = "Ketuk properti untuk melihat detail kamar:",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
+                        text = "Ketuk pin atau daftar untuk fokus, lalu buka detail:",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 220.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         kosList.forEach { kos ->
+                            val isSelected = selectedMapKosId == kos.id
                             val distanceLabel = userDistanceLabels[kos.id]?.let { "$it dari lokasi Anda" }
                                 ?: kos.distanceToCampus
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, OutlineBorder),
+                                color = if (isSelected) EarthyBrown.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(
+                                    width = if (isSelected) 1.5.dp else 1.dp,
+                                    color = if (isSelected) EarthyBrown else OutlineBorder
+                                ),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
-                                        showMapDialog = false
-                                        onKosClick(kos.id)
+                                        if (isSelected) {
+                                            showMapDialog = false
+                                            onKosClick(kos.id)
+                                        } else {
+                                            selectedMapKosId = kos.id
+                                        }
                                     }
                             ) {
                                 Row(
@@ -567,12 +613,23 @@ fun SearchScreen(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(kos.name, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                                         Text(
-                                            text = distanceLabel,
+                                            text = "$distanceLabel · ${LocationHelper.formatCoordinates(kos.latitude, kos.longitude)}",
                                             fontSize = 11.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            color = if (userDistanceLabels[kos.id] != null) MutedGreenDark else MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
-                                    Text(kos.price, fontWeight = FontWeight.Bold, fontSize = 12.sp, color = EarthyBrown)
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text(kos.price, fontWeight = FontWeight.Bold, fontSize = 12.sp, color = EarthyBrown)
+                                        TextButton(
+                                            onClick = {
+                                                showMapDialog = false
+                                                onKosClick(kos.id)
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                                        ) {
+                                            Text("Detail", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = EarthyBrown)
+                                        }
+                                    }
                                 }
                             }
                         }

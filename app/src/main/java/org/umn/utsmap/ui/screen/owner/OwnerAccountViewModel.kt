@@ -16,6 +16,7 @@ data class OwnerAccountUiState(
     val occupationOrBusiness: String = "",
     val emergencyOrBankInfo: String = "",
     val bio: String = "",
+    val profileImageUri: String = "",
     val totalProperties: Int = 0,
     val totalRooms: Int = 0,
     val pendingApplications: Int = 0,
@@ -37,6 +38,7 @@ class OwnerAccountViewModel : ViewModel() {
             occupationOrBusiness = session.occupationOrBusiness,
             emergencyOrBankInfo = session.emergencyOrBankInfo,
             bio = session.bio,
+            profileImageUri = session.profileImageUri,
             totalProperties = kosList.size,
             totalRooms = kosList.sumOf { it.totalRooms },
             pendingApplications = apps.count { it.status == "Menunggu ACC" },
@@ -54,7 +56,8 @@ class OwnerAccountViewModel : ViewModel() {
         address: String,
         occupationOrBusiness: String,
         emergencyOrBankInfo: String,
-        bio: String
+        bio: String,
+        profileImageUri: String? = null
     ) {
         KostellaRepository.updateProfile(
             fullName = fullName,
@@ -62,8 +65,13 @@ class OwnerAccountViewModel : ViewModel() {
             address = address,
             occupationOrBusiness = occupationOrBusiness,
             emergencyOrBankInfo = emergencyOrBankInfo,
-            bio = bio
+            bio = bio,
+            profileImageUri = profileImageUri
         )
+    }
+
+    fun updateProfileImage(profileImageUri: String) {
+        KostellaRepository.updateProfileImage(profileImageUri)
     }
 
     fun logout() {

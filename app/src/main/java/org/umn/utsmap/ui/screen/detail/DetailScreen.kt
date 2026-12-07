@@ -28,9 +28,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Star
@@ -54,6 +56,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,6 +75,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.app.ActivityCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -80,7 +85,8 @@ import org.umn.utsmap.R
 import org.umn.utsmap.data.dummy.formatRupiah
 import org.umn.utsmap.location.GpsUiState
 import org.umn.utsmap.location.LocationHelper
-import org.umn.utsmap.ui.components.resolveKosImageRes
+import org.umn.utsmap.ui.components.KosMapView
+import org.umn.utsmap.ui.components.KosPhoto
 import org.umn.utsmap.ui.theme.EarthyBrown
 import org.umn.utsmap.ui.theme.MutedGreen
 import org.umn.utsmap.ui.theme.MutedGreenDark
@@ -105,6 +111,13 @@ fun DetailScreen(
     val coroutineScope = rememberCoroutineScope()
     var menuExpanded by remember { mutableStateOf(false) }
     var showAuthPromptDialog by remember { mutableStateOf(false) }
+    var showExpandedMapDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        if (LocationHelper.hasLocationPermission(context) && gpsState is GpsUiState.Idle) {
+            viewModel.refreshUserLocation(context)
+        }
+    }
 
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -125,6 +138,7 @@ fun DetailScreen(
     }
 
     val currentKos = kos ?: return
+    val userCoordinates = (gpsState as? GpsUiState.Ready)?.coordinates
     val liveDistanceLabel = remember(gpsState, currentKos.latitude, currentKos.longitude) {
         val ready = gpsState as? GpsUiState.Ready ?: return@remember null
         val meters = LocationHelper.calculateDistanceMeters(
@@ -215,7 +229,6 @@ fun DetailScreen(
         },
         containerColor = MaterialTheme.colorScheme.background
     ) { paddingValues ->
-        val mainImageRes = resolveKosImageRes(currentKos.id, currentKos.imageRes)
         val sideImageRes = if (currentKos.id % 2 != 0) R.drawable.kos3 else R.drawable.kos4
 
         Column(
@@ -235,8 +248,10 @@ fun DetailScreen(
                     modifier = Modifier.fillMaxSize(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Image(
-                        painter = painterResource(id = mainImageRes),
+                    KosPhoto(
+                        kosId = currentKos.id,
+                        imageRes = currentKos.imageRes,
+                        imageUri = currentKos.imageUri,
                         contentDescription = currentKos.name,
                         modifier = Modifier
                             .weight(2f)
@@ -400,25 +415,41 @@ fun DetailScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(text = "Lokasi Properti", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                    Text(
-                        text = LocationHelper.formatCoordinates(currentKos.latitude, currentKos.longitude),
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Column {
+                        Text(text = "Lokasi Properti", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text(
+                            text = LocationHelper.formatCoordinates(currentKos.latitude, currentKos.longitude),
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    TextButton(
+                        onClick = { showExpandedMapDialog = true },
+                        modifier = Modifier.testTag("btn_expand_detail_map")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Fullscreen,
+                            contentDescription = null,
+                            tint = EarthyBrown,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Perbesar Peta", color = EarthyBrown, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
                 }
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(160.dp),
+                        .height(220.dp),
                     shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(1.dp, OutlineBorder)
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.map),
-                        contentDescription = "Peta Lokasi Kos",
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop
+                    KosMapView(
+                        kosList = listOf(currentKos),
+                        userCoordinates = userCoordinates,
+                        selectedKosId = currentKos.id,
+                        isSingleKosMode = true,
+                        modifier = Modifier.fillMaxSize()
                     )
                 }
 
@@ -519,5 +550,54 @@ fun DetailScreen(
                 }
             }
         )
+    }
+
+    if (showExpandedMapDialog) {
+        Dialog(
+            onDismissRequest = { showExpandedMapDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth(0.94f)
+                    .padding(vertical = 24.dp),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(currentKos.name, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            Text(
+                                text = liveDistanceLabel?.let { "$it dari posisi GPS Anda" } ?: currentKos.address,
+                                fontSize = 12.sp,
+                                color = if (liveDistanceLabel != null) MutedGreenDark else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(onClick = { showExpandedMapDialog = false }) {
+                            Icon(Icons.Default.Close, contentDescription = "Tutup peta")
+                        }
+                    }
+
+                    KosMapView(
+                        kosList = listOf(currentKos),
+                        userCoordinates = userCoordinates,
+                        selectedKosId = currentKos.id,
+                        isSingleKosMode = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(380.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                    )
+                }
+            }
+        }
     }
 }

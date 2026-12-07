@@ -1,6 +1,9 @@
 package org.umn.utsmap.ui.screen.account
 
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -14,7 +17,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -22,7 +24,6 @@ import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -44,6 +45,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,15 +57,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.launch
 import org.umn.utsmap.data.repository.UserRole
 import org.umn.utsmap.ui.components.EditProfileBottomSheet
 import org.umn.utsmap.ui.components.KostellaBottomBar
+import org.umn.utsmap.ui.components.ProfileAvatar
 import org.umn.utsmap.ui.theme.EarthyBrown
 import org.umn.utsmap.ui.theme.MutedGreen
 import org.umn.utsmap.ui.theme.MutedGreenDark
 import org.umn.utsmap.ui.theme.OutlineBorder
 import org.umn.utsmap.ui.theme.WarmOchre
 import org.umn.utsmap.ui.theme.WarmOchreDark
+import org.umn.utsmap.util.ImageStorageHelper
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -76,8 +81,25 @@ fun AccountScreen(
     onTabSelected: (Int) -> Unit
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var showEditProfileSheet by remember { mutableStateOf(false) }
+
+    val avatarPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            coroutineScope.launch {
+                val savedPath = ImageStorageHelper.copyUriToInternalStorage(context, uri, "pfp")
+                if (savedPath != null) {
+                    viewModel.updateProfileImage(savedPath)
+                    Toast.makeText(context, "Foto profil berhasil diperbarui", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "Gagal menyimpan foto profil", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -112,20 +134,26 @@ fun AccountScreen(
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = EarthyBrown.copy(alpha = 0.14f),
-                        modifier = Modifier.size(56.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Default.Person,
-                                contentDescription = null,
-                                tint = EarthyBrown,
-                                modifier = Modifier.size(30.dp)
-                            )
-                        }
-                    }
+                    ProfileAvatar(
+                        imageUri = state.profileImageUri,
+                        isOwner = false,
+                        size = 60.dp,
+                        showEditBadge = !state.isGuest,
+                        onClick = {
+                            if (state.isGuest) {
+                                Toast.makeText(
+                                    context,
+                                    "Masuk akun terlebih dahulu untuk mengubah foto profil.",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            } else {
+                                avatarPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            }
+                        },
+                        modifier = Modifier.testTag("tenant_profile_avatar")
+                    )
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(text = state.userName, fontWeight = FontWeight.Bold, fontSize = 17.sp)
                         Text(
@@ -273,10 +301,12 @@ fun AccountScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(kos.name, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                    val distanceText = state.favoriteDistanceLabels[kos.id]?.let { "$it dari Anda" }
+                                        ?: kos.distanceToCampus
                                     Text(
-                                        kos.distanceToCampus,
+                                        distanceText,
                                         fontSize = 12.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = if (state.favoriteDistanceLabels[kos.id] != null) MutedGreenDark else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                                 Text(
@@ -369,15 +399,17 @@ fun AccountScreen(
             initialOccupationOrBusiness = state.occupationOrBusiness,
             initialEmergencyOrBankInfo = state.emergencyOrBankInfo,
             initialBio = state.bio,
+            initialProfileImageUri = state.profileImageUri,
             onDismiss = { showEditProfileSheet = false },
-            onSave = { name, phone, address, occupation, emergency, bio ->
+            onSave = { name, phone, address, occupation, emergency, bio, profileImageUri ->
                 viewModel.updateProfile(
                     fullName = name,
                     phoneNumber = phone,
                     address = address,
                     occupationOrBusiness = occupation,
                     emergencyOrBankInfo = emergency,
-                    bio = bio
+                    bio = bio,
+                    profileImageUri = profileImageUri
                 )
                 showEditProfileSheet = false
                 Toast.makeText(context, "Profil pencari kos berhasil diperbarui", Toast.LENGTH_SHORT).show()

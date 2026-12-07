@@ -29,7 +29,7 @@ import org.umn.utsmap.data.local.entity.RoomUnitEntity
         NotificationEntity::class,
         LocalAccountEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = true
 )
 @TypeConverters(RoomConverters::class)
@@ -74,6 +74,29 @@ abstract class KostellaDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE local_accounts ADD COLUMN profileImageUri TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE kos ADD COLUMN imageUri TEXT NOT NULL DEFAULT ''")
+                db.execSQL(
+                    "UPDATE kos SET latitude = -7.7638, longitude = 110.3777 " +
+                        "WHERE id = 1 AND ABS(latitude - (-7.7689)) < 0.0001 AND ABS(longitude - 110.3765) < 0.0001"
+                )
+                db.execSQL(
+                    "UPDATE kos SET latitude = -7.7621, longitude = 110.3712 " +
+                        "WHERE id = 2 AND ABS(latitude - (-7.7689)) < 0.0001 AND ABS(longitude - 110.3765) < 0.0001"
+                )
+                db.execSQL(
+                    "UPDATE kos SET latitude = -7.7567, longitude = 110.3749 " +
+                        "WHERE id = 3 AND ABS(latitude - (-7.7689)) < 0.0001 AND ABS(longitude - 110.3765) < 0.0001"
+                )
+                db.execSQL(
+                    "UPDATE kos SET latitude = -7.7729, longitude = 110.3842 " +
+                        "WHERE id = 4 AND ABS(latitude - (-7.7689)) < 0.0001 AND ABS(longitude - 110.3765) < 0.0001"
+                )
+            }
+        }
+
         fun getDatabase(context: Context): KostellaDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -81,7 +104,7 @@ abstract class KostellaDatabase : RoomDatabase() {
                     KostellaDatabase::class.java,
                     "kostella_database"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                 INSTANCE = instance
                 instance

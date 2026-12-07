@@ -4,6 +4,7 @@ import android.content.Context
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -42,6 +43,7 @@ data class UserSession(
     val occupationOrBusiness: String = "",
     val emergencyOrBankInfo: String = "",
     val bio: String = "",
+    val profileImageUri: String = "",
     val role: UserRole = UserRole.NONE
 )
 
@@ -53,7 +55,8 @@ data class RegisteredAccount(
     val address: String = "",
     val occupationOrBusiness: String = "",
     val emergencyOrBankInfo: String = "",
-    val bio: String = ""
+    val bio: String = "",
+    val profileImageUri: String = ""
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -95,6 +98,9 @@ object KostellaRepository {
     private val _gpsState = MutableStateFlow<GpsUiState>(GpsUiState.Idle)
     val gpsState: StateFlow<GpsUiState> = _gpsState.asStateFlow()
 
+    @Volatile
+    private var locationUpdatesJob: Job? = null
+
     @Synchronized
     fun attachLocalRepository(repo: KostellaLocalRepository) {
         if (localRepository != null) return
@@ -112,7 +118,8 @@ object KostellaRepository {
                     address = account.address,
                     occupationOrBusiness = account.occupationOrBusiness,
                     emergencyOrBankInfo = account.emergencyOrBankInfo,
-                    bio = account.bio
+                    bio = account.bio,
+                    profileImageUri = account.profileImageUri
                 )
             }
 
@@ -153,7 +160,8 @@ object KostellaRepository {
                             address = acc.address,
                             occupationOrBusiness = acc.occupationOrBusiness,
                             emergencyOrBankInfo = acc.emergencyOrBankInfo,
-                            bio = acc.bio
+                            bio = acc.bio,
+                            profileImageUri = acc.profileImageUri
                         )
                     }
                 }
@@ -177,23 +185,37 @@ object KostellaRepository {
     fun refreshUserLocation(context: Context) {
         val appContext = context.applicationContext
         if (!LocationHelper.hasLocationPermission(appContext)) {
+            locationUpdatesJob?.cancel()
             _gpsState.value = GpsUiState.PermissionDenied(isPermanent = false)
             return
         }
         if (!LocationHelper.isLocationEnabled(appContext)) {
+            locationUpdatesJob?.cancel()
             _gpsState.value = GpsUiState.Unavailable("Aktifkan layanan lokasi (GPS) di pengaturan perangkat.")
             return
         }
-        _gpsState.value = GpsUiState.Loading
+        if (_gpsState.value !is GpsUiState.Ready) {
+            _gpsState.value = GpsUiState.Loading
+        }
         ioScope.launch {
             val coords = LocationHelper.fetchCurrentLocation(appContext)
-            _gpsState.value = if (coords != null) {
-                GpsUiState.Ready(
+            if (coords != null) {
+                _gpsState.value = GpsUiState.Ready(
                     coordinates = coords,
                     updatedAtLabel = DateTimeUtils.formatCurrentTimestamp()
                 )
-            } else {
-                GpsUiState.Unavailable("Koordinat GPS belum ditemukan. Pastikan lokasi perangkat aktif.")
+            } else if (_gpsState.value !is GpsUiState.Ready) {
+                _gpsState.value = GpsUiState.Unavailable("Koordinat GPS belum ditemukan. Pastikan lokasi perangkat aktif.")
+            }
+        }
+        if (locationUpdatesJob?.isActive != true) {
+            locationUpdatesJob = ioScope.launch {
+                LocationHelper.observeLocationUpdates(appContext).collect { liveCoords ->
+                    _gpsState.value = GpsUiState.Ready(
+                        coordinates = liveCoords,
+                        updatedAtLabel = DateTimeUtils.formatCurrentTimestamp()
+                    )
+                }
             }
         }
     }
@@ -259,6 +281,7 @@ object KostellaRepository {
             occupationOrBusiness = accountRecord.occupationOrBusiness,
             emergencyOrBankInfo = accountRecord.emergencyOrBankInfo,
             bio = accountRecord.bio,
+            profileImageUri = accountRecord.profileImageUri,
             role = role
         )
         persistAccountRecord(accountRecord)
@@ -282,7 +305,8 @@ object KostellaRepository {
             address = existing?.address.orEmpty(),
             occupationOrBusiness = existing?.occupationOrBusiness.orEmpty(),
             emergencyOrBankInfo = existing?.emergencyOrBankInfo.orEmpty(),
-            bio = existing?.bio.orEmpty()
+            bio = existing?.bio.orEmpty(),
+            profileImageUri = existing?.profileImageUri.orEmpty()
         )
         registeredAccounts[normalizedEmail] = accountRecord
         _activeRole.value = role
@@ -296,6 +320,7 @@ object KostellaRepository {
             occupationOrBusiness = accountRecord.occupationOrBusiness,
             emergencyOrBankInfo = accountRecord.emergencyOrBankInfo,
             bio = accountRecord.bio,
+            profileImageUri = accountRecord.profileImageUri,
             role = role
         )
         persistAccountRecord(accountRecord)
@@ -308,7 +333,8 @@ object KostellaRepository {
         address: String,
         occupationOrBusiness: String,
         emergencyOrBankInfo: String,
-        bio: String
+        bio: String,
+        profileImageUri: String? = null
     ) {
         val current = _userSession.value
         if (!current.isLoggedIn) return
@@ -319,6 +345,7 @@ object KostellaRepository {
         val cleanOccupation = occupationOrBusiness.trim()
         val cleanExtra = emergencyOrBankInfo.trim()
         val cleanBio = bio.trim()
+        val resolvedImageUri = profileImageUri ?: current.profileImageUri
 
         _userSession.value = current.copy(
             fullName = cleanName,
@@ -326,7 +353,8 @@ object KostellaRepository {
             address = cleanAddress,
             occupationOrBusiness = cleanOccupation,
             emergencyOrBankInfo = cleanExtra,
-            bio = cleanBio
+            bio = cleanBio,
+            profileImageUri = resolvedImageUri
         )
 
         val normalizedEmail = current.email.trim().lowercase()
@@ -339,11 +367,26 @@ object KostellaRepository {
                 address = cleanAddress,
                 occupationOrBusiness = cleanOccupation,
                 emergencyOrBankInfo = cleanExtra,
-                bio = cleanBio
+                bio = cleanBio,
+                profileImageUri = resolvedImageUri
             )
             registeredAccounts[normalizedEmail] = accountRecord
             persistAccountRecord(accountRecord)
         }
+    }
+
+    fun updateProfileImage(profileImageUri: String) {
+        val current = _userSession.value
+        if (!current.isLoggedIn) return
+        updateProfile(
+            fullName = current.fullName,
+            phoneNumber = current.phoneNumber,
+            address = current.address,
+            occupationOrBusiness = current.occupationOrBusiness,
+            emergencyOrBankInfo = current.emergencyOrBankInfo,
+            bio = current.bio,
+            profileImageUri = profileImageUri
+        )
     }
 
     private fun persistAccountRecord(account: RegisteredAccount) {
@@ -358,7 +401,8 @@ object KostellaRepository {
                     address = account.address,
                     occupationOrBusiness = account.occupationOrBusiness,
                     emergencyOrBankInfo = account.emergencyOrBankInfo,
-                    bio = account.bio
+                    bio = account.bio,
+                    profileImageUri = account.profileImageUri
                 )
             }
         }
@@ -631,7 +675,8 @@ object KostellaRepository {
         distanceToCampus: String,
         facilities: List<String>,
         latitude: Double? = null,
-        longitude: Double? = null
+        longitude: Double? = null,
+        imageUri: String? = null
     ) {
         val safeTotal = totalRooms.coerceAtLeast(availableRooms).coerceAtLeast(1)
         val safeAvail = availableRooms.coerceIn(0, safeTotal)
@@ -657,6 +702,7 @@ object KostellaRepository {
                 distanceToCampus = distanceToCampus.trim().ifBlank { "1,0 km ke UGM" },
                 facilities = facilities.ifEmpty { listOf("AC", "Wi-Fi") },
                 imageRes = imageKey,
+                imageUri = imageUri.orEmpty(),
                 priceInt = priceInt,
                 electricityFee = electricityFee,
                 waterFee = waterFee,
@@ -686,6 +732,7 @@ object KostellaRepository {
                             price = formattedPrice,
                             distanceToCampus = distanceToCampus.trim().ifBlank { existing.distanceToCampus },
                             facilities = facilities.ifEmpty { existing.facilities },
+                            imageUri = imageUri ?: existing.imageUri,
                             priceInt = priceInt,
                             electricityFee = electricityFee,
                             waterFee = waterFee,

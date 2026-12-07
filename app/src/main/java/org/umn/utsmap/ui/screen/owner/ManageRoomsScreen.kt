@@ -4,9 +4,9 @@ import android.Manifest
 import android.app.Activity
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MeetingRoom
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -60,6 +61,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,7 +70,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -76,10 +77,14 @@ import androidx.compose.ui.unit.sp
 import androidx.core.app.ActivityCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.launch
 import org.umn.utsmap.data.dummy.formatRupiah
 import org.umn.utsmap.data.model.Kos
 import org.umn.utsmap.location.GpsUiState
 import org.umn.utsmap.location.LocationHelper
+import org.umn.utsmap.ui.components.KosImagePreview
+import org.umn.utsmap.ui.components.KosMapView
+import org.umn.utsmap.ui.components.KosPhoto
 import org.umn.utsmap.ui.components.OwnerBottomBar
 import org.umn.utsmap.ui.components.resolveKosImageRes
 import org.umn.utsmap.ui.theme.EarthyBrown
@@ -87,6 +92,7 @@ import org.umn.utsmap.ui.theme.MutedGreen
 import org.umn.utsmap.ui.theme.MutedGreenDark
 import org.umn.utsmap.ui.theme.OutlineBorder
 import org.umn.utsmap.ui.theme.TerracottaError
+import org.umn.utsmap.util.ImageStorageHelper
 
 private val OWNER_STATUS_FILTERS = listOf("Semua", "Kosong", "Penuh")
 private val OWNER_ROOM_TYPES = listOf("Putri", "Putra", "Campur")
@@ -228,7 +234,7 @@ fun ManageRoomsScreen(
             onRequestGps = { viewModel.refreshUserLocation(context) },
             onPermissionDenied = { isPermanent -> viewModel.onLocationPermissionDenied(isPermanent) },
             onDismiss = { showEditorSheet = false },
-            onSave = { name, address, roomType, priceInt, elec, water, laundry, avail, total, dist, facilities, lat, lng ->
+            onSave = { name, address, roomType, priceInt, elec, water, laundry, avail, total, dist, facilities, lat, lng, imageUri ->
                 viewModel.saveKos(
                     editingId = editingKos?.id,
                     name = name,
@@ -243,7 +249,8 @@ fun ManageRoomsScreen(
                     distanceToCampus = dist,
                     facilities = facilities,
                     latitude = lat,
-                    longitude = lng
+                    longitude = lng,
+                    imageUri = imageUri
                 )
                 showEditorSheet = false
             }
@@ -294,8 +301,10 @@ private fun OwnerKosManageCard(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Image(
-                    painter = painterResource(id = resolveKosImageRes(kos.id, kos.imageRes)),
+                KosPhoto(
+                    kosId = kos.id,
+                    imageRes = kos.imageRes,
+                    imageUri = kos.imageUri,
                     contentDescription = kos.name,
                     modifier = Modifier
                         .size(72.dp)
@@ -332,6 +341,11 @@ private fun OwnerKosManageCard(
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1
+                    )
+                    Text(
+                        text = "GPS: ${LocationHelper.formatCoordinates(kos.latitude, kos.longitude)}",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
                         text = "${formatRupiah(kos.priceInt)} / bulan",
@@ -400,10 +414,12 @@ private fun KosFormBottomSheet(
         distanceToCampus: String,
         facilities: List<String>,
         latitude: Double?,
-        longitude: Double?
+        longitude: Double?,
+        imageUri: String
     ) -> Unit
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     var name by remember { mutableStateOf(initialKos?.name ?: "") }
     var address by remember { mutableStateOf(initialKos?.address ?: "") }
     var roomType by remember { mutableStateOf(initialKos?.roomType ?: "Putri") }
@@ -416,9 +432,25 @@ private fun KosFormBottomSheet(
     var distanceText by remember { mutableStateOf(initialKos?.distanceToCampus ?: "900 m ke UGM") }
     var latText by remember { mutableStateOf((initialKos?.latitude ?: -7.7689).toString()) }
     var lngText by remember { mutableStateOf((initialKos?.longitude ?: 110.3765).toString()) }
+    var imageUri by remember { mutableStateOf(initialKos?.imageUri ?: "") }
     var fillCoordinatesFromGps by remember { mutableStateOf(false) }
     var selectedFacilities by remember {
         mutableStateOf(initialKos?.facilities?.toSet() ?: setOf("AC", "Wi-Fi", "KM dalam"))
+    }
+
+    val kosPhotoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            coroutineScope.launch {
+                val savedPath = ImageStorageHelper.copyUriToInternalStorage(context, uri, "kos")
+                if (savedPath != null) {
+                    imageUri = savedPath
+                } else {
+                    Toast.makeText(context, "Gagal memproses foto kos", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
     }
 
     val gpsLauncher = rememberLauncherForActivityResult(
@@ -473,6 +505,58 @@ private fun KosFormBottomSheet(
                 fontWeight = FontWeight.Bold,
                 fontSize = 18.sp
             )
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Foto Properti Kos", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                KosImagePreview(
+                    imageUri = imageUri,
+                    fallbackResId = resolveKosImageRes(initialKos?.id ?: 1, initialKos?.imageRes ?: "kos1"),
+                    contentDescription = "Preview Foto Kos",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(150.dp)
+                        .clip(RoundedCornerShape(12.dp)),
+                    contentScale = ContentScale.Crop
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            kosPhotoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("btn_pick_kos_photo"),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, EarthyBrown)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PhotoCamera,
+                            contentDescription = null,
+                            tint = EarthyBrown,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (imageUri.isBlank()) "Upload / Ganti Foto Kos" else "Ganti Foto Kos",
+                            color = EarthyBrown,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    if (imageUri.isNotBlank()) {
+                        TextButton(onClick = { imageUri = "" }) {
+                            Text("Reset", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
 
             OutlinedTextField(
                 value = name,
@@ -643,6 +727,41 @@ private fun KosFormBottomSheet(
                         Text("Gunakan Lokasi Saat Ini (GPS)", color = EarthyBrown, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
+                val previewLat = latText.toDoubleOrNull()
+                val previewLng = lngText.toDoubleOrNull()
+                if (previewLat != null && previewLng != null) {
+                    val previewKos = (initialKos ?: Kos(
+                        id = 0,
+                        name = name.ifBlank { "Properti Baru" },
+                        category = "",
+                        address = address,
+                        price = "${formatRupiah(priceText.toIntOrNull() ?: 1200000)} /bulan",
+                        rating = 5.0,
+                        reviewCount = 1,
+                        distanceToCampus = distanceText,
+                        facilities = selectedFacilities.toList(),
+                        imageRes = "kos1"
+                    )).copy(
+                        name = name.ifBlank { initialKos?.name ?: "Properti Baru" },
+                        latitude = previewLat,
+                        longitude = previewLng
+                    )
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(140.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, OutlineBorder)
+                    ) {
+                        KosMapView(
+                            kosList = listOf(previewKos),
+                            userCoordinates = (gpsState as? GpsUiState.Ready)?.coordinates,
+                            selectedKosId = previewKos.id,
+                            isSingleKosMode = true,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -683,7 +802,8 @@ private fun KosFormBottomSheet(
                         distanceText,
                         selectedFacilities.toList(),
                         latText.toDoubleOrNull(),
-                        lngText.toDoubleOrNull()
+                        lngText.toDoubleOrNull(),
+                        imageUri
                     )
                 },
                 enabled = isValid,

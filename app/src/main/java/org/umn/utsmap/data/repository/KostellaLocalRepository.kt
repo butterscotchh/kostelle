@@ -61,6 +61,23 @@ class KostellaLocalRepository(
                 )
             }
             kosDao.insertAllKos(kosEntities)
+        } else {
+            DummyData.kosList.forEach { dummy ->
+                val existing = kosDao.getKosById(dummy.id)
+                if (existing != null &&
+                    kotlin.math.abs(existing.latitude - (-7.7689)) < 0.0001 &&
+                    kotlin.math.abs(existing.longitude - 110.3765) < 0.0001
+                ) {
+                    kosDao.insertKos(
+                        existing.copy(
+                            latitude = dummy.latitude,
+                            longitude = dummy.longitude,
+                            distanceMeters = dummy.distanceMeters,
+                            distanceToCampus = dummy.distanceToCampus
+                        )
+                    )
+                }
+            }
         }
 
         if (roomUnitDao.getRoomUnitCount() == 0) {
@@ -245,7 +262,8 @@ class KostellaLocalRepository(
         address: String? = null,
         occupationOrBusiness: String? = null,
         emergencyOrBankInfo: String? = null,
-        bio: String? = null
+        bio: String? = null,
+        profileImageUri: String? = null
     ) {
         if (setActive) {
             localAccountDao.clearActiveSessions()
@@ -261,6 +279,7 @@ class KostellaLocalRepository(
                 occupationOrBusiness = occupationOrBusiness ?: existing?.occupationOrBusiness.orEmpty(),
                 emergencyOrBankInfo = emergencyOrBankInfo ?: existing?.emergencyOrBankInfo.orEmpty(),
                 bio = bio ?: existing?.bio.orEmpty(),
+                profileImageUri = profileImageUri ?: existing?.profileImageUri.orEmpty(),
                 isActiveSession = setActive,
                 updatedAt = System.currentTimeMillis()
             )
