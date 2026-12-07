@@ -1,0 +1,764 @@
+package org.umn.utsmap.ui.screen.search
+
+import android.app.Activity
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.GpsFixed
+import androidx.compose.material.icons.filled.LocationOff
+import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.NearMe
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SearchOff
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.core.app.ActivityCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import org.umn.utsmap.R
+import org.umn.utsmap.location.GpsUiState
+import org.umn.utsmap.location.LocationHelper
+import org.umn.utsmap.ui.components.KosCard
+import org.umn.utsmap.ui.components.KostellaBottomBar
+import org.umn.utsmap.ui.theme.EarthyBrown
+import org.umn.utsmap.ui.theme.MutedGreen
+import org.umn.utsmap.ui.theme.MutedGreenDark
+import org.umn.utsmap.ui.theme.OutlineBorder
+import org.umn.utsmap.ui.theme.TerracottaError
+import org.umn.utsmap.ui.theme.WarmOchreDark
+
+private val SEARCH_ROOM_TYPES = listOf("Putri", "Putra", "Campur")
+private val SEARCH_FACILITIES = listOf("AC", "Wi-Fi", "KM dalam", "Parkir", "Dapur")
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun SearchScreen(
+    viewModel: SearchViewModel = viewModel(),
+    onKosClick: (Int) -> Unit,
+    onTabSelected: (Int) -> Unit = {}
+) {
+    val context = LocalContext.current
+    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val kosList by viewModel.kosList.collectAsStateWithLifecycle()
+    val filterState by viewModel.filterState.collectAsStateWithLifecycle()
+    val gpsState by viewModel.gpsState.collectAsStateWithLifecycle()
+    val userDistanceLabels by viewModel.userDistanceLabels.collectAsStateWithLifecycle()
+
+    var showFilterSheet by remember { mutableStateOf(false) }
+    var showMapDialog by remember { mutableStateOf(false) }
+    var pendingSortNearestAfterPermission by remember { mutableStateOf(false) }
+
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { result ->
+        val granted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            result[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (granted) {
+            viewModel.refreshUserLocation(context)
+            if (pendingSortNearestAfterPermission) {
+                viewModel.setSortByNearest(true)
+            }
+        } else {
+            val activity = context as? Activity
+            val canAskAgain = activity != null && (
+                ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.ACCESS_COARSE_LOCATION) ||
+                    ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.ACCESS_FINE_LOCATION)
+                )
+            viewModel.onLocationPermissionDenied(isPermanent = !canAskAgain)
+        }
+        pendingSortNearestAfterPermission = false
+    }
+
+    LaunchedEffect(Unit) {
+        if (LocationHelper.hasLocationPermission(context) && gpsState is GpsUiState.Idle) {
+            viewModel.refreshUserLocation(context)
+        }
+    }
+
+    val requestLocationOrRefresh: (Boolean) -> Unit = { sortNearest ->
+        if (LocationHelper.hasLocationPermission(context)) {
+            viewModel.refreshUserLocation(context)
+            if (sortNearest) viewModel.setSortByNearest(true)
+        } else {
+            pendingSortNearestAfterPermission = sortNearest
+            locationPermissionLauncher.launch(LocationHelper.locationPermissions)
+        }
+    }
+
+    val chipColors = FilterChipDefaults.filterChipColors(
+        selectedContainerColor = EarthyBrown.copy(alpha = 0.14f),
+        selectedLabelColor = EarthyBrown
+    )
+
+    Scaffold(
+        bottomBar = {
+            KostellaBottomBar(selectedTab = 0, onTabSelected = onTabSelected)
+        },
+        containerColor = MaterialTheme.colorScheme.background
+    ) { paddingValues ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(paddingValues)
+                .padding(horizontal = 20.dp, vertical = 16.dp)
+        ) {
+            Text(
+                text = "Mau ngekos di mana?",
+                style = MaterialTheme.typography.titleLarge,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "Info kamar akurat dengan biaya transparan & siap huni",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 14.sp
+            )
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { viewModel.updateSearchQuery(it) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("search_input"),
+                    placeholder = { Text("Masukkan nama kos, area, atau kampus...") },
+                    leadingIcon = {
+                        Icon(Icons.Default.Search, contentDescription = null, tint = EarthyBrown)
+                    },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { viewModel.updateSearchQuery("") }) {
+                                Icon(Icons.Default.Close, contentDescription = "Hapus pencarian")
+                            }
+                        }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = EarthyBrown,
+                        unfocusedBorderColor = OutlineBorder
+                    ),
+                    singleLine = true
+                )
+
+                IconButton(
+                    onClick = { showFilterSheet = true },
+                    modifier = Modifier
+                        .size(56.dp)
+                        .border(1.dp, OutlineBorder, RoundedCornerShape(12.dp))
+                        .testTag("btn_open_filter")
+                ) {
+                    if (filterState.activeFilterCount > 0) {
+                        BadgedBox(
+                            badge = {
+                                Badge(containerColor = EarthyBrown) {
+                                    Text("${filterState.activeFilterCount}", color = Color.White)
+                                }
+                            }
+                        ) {
+                            Icon(Icons.Default.Tune, contentDescription = "Filter", tint = EarthyBrown)
+                        }
+                    } else {
+                        Icon(Icons.Default.Tune, contentDescription = "Filter", tint = EarthyBrown)
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            GpsStatusBanner(
+                gpsState = gpsState,
+                onActivateClick = { requestLocationOrRefresh(false) },
+                onRefreshClick = { requestLocationOrRefresh(false) },
+                onOpenAppSettings = { LocationHelper.openAppLocationSettings(context) },
+                onOpenLocationSettings = { LocationHelper.openDeviceLocationSettings(context) }
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = filterState.sortByNearest,
+                    onClick = {
+                        if (!filterState.sortByNearest && gpsState !is GpsUiState.Ready) {
+                            requestLocationOrRefresh(true)
+                        } else {
+                            viewModel.toggleSortByNearest()
+                        }
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.NearMe,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = EarthyBrown
+                        )
+                    },
+                    label = { Text("Terdekat") },
+                    colors = chipColors,
+                    modifier = Modifier.testTag("chip_nearest")
+                )
+                FilterChip(
+                    selected = filterState.underBudget15,
+                    onClick = { viewModel.toggleBudgetFilter() },
+                    label = { Text("≤ Rp1,5 juta") },
+                    colors = chipColors,
+                    modifier = Modifier.testTag("chip_budget")
+                )
+                FilterChip(
+                    selected = filterState.selectedType != "Semua",
+                    onClick = { showFilterSheet = true },
+                    label = {
+                        Text(
+                            if (filterState.selectedType == "Semua") "Tipe Kos"
+                            else "Tipe: ${filterState.selectedType}"
+                        )
+                    },
+                    colors = chipColors,
+                    modifier = Modifier.testTag("chip_type")
+                )
+                FilterChip(
+                    selected = filterState.selectedFacility != "Semua",
+                    onClick = { showFilterSheet = true },
+                    label = {
+                        Text(
+                            if (filterState.selectedFacility == "Semua") "Fasilitas"
+                            else filterState.selectedFacility
+                        )
+                    },
+                    colors = chipColors,
+                    modifier = Modifier.testTag("chip_facility")
+                )
+                FilterChip(
+                    selected = filterState.onlyFavorites,
+                    onClick = { viewModel.toggleOnlyFavorites() },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.Favorite,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = EarthyBrown
+                        )
+                    },
+                    label = { Text("Favorit") },
+                    colors = chipColors,
+                    modifier = Modifier.testTag("chip_favorites")
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Menampilkan ${kosList.size} kos pilihan",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp
+                )
+                TextButton(
+                    onClick = { showMapDialog = true },
+                    modifier = Modifier.testTag("btn_open_map")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Map,
+                        contentDescription = null,
+                        tint = EarthyBrown,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(text = "Peta", color = EarthyBrown, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            if (kosList.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(vertical = 32.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.SearchOff,
+                            contentDescription = null,
+                            tint = EarthyBrown.copy(alpha = 0.6f),
+                            modifier = Modifier.size(56.dp)
+                        )
+                        Text(
+                            text = "Belum ada kos yang sesuai",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp
+                        )
+                        Text(
+                            text = "Sesuaikan filter atau kata kunci untuk melihat pilihan kamar lain.",
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                        OutlinedButton(
+                            onClick = { viewModel.resetFilters() },
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, EarthyBrown),
+                            modifier = Modifier.testTag("btn_reset_filter")
+                        ) {
+                            Text("Reset Filter", color = EarthyBrown, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    contentPadding = PaddingValues(bottom = 16.dp)
+                ) {
+                    items(kosList, key = { it.id }) { kos ->
+                        KosCard(
+                            kos = kos,
+                            onClick = { onKosClick(kos.id) },
+                            onFavoriteClick = { viewModel.toggleFavorite(kos.id) },
+                            userDistanceLabel = userDistanceLabels[kos.id]
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showFilterSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showFilterSheet = false },
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Filter Pencarian Kos", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    TextButton(onClick = { viewModel.resetFilters() }) {
+                        Text("Reset", color = EarthyBrown)
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Urutan & Jarak", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    FilterChip(
+                        selected = filterState.sortByNearest,
+                        onClick = {
+                            if (!filterState.sortByNearest && gpsState !is GpsUiState.Ready) {
+                                requestLocationOrRefresh(true)
+                            } else {
+                                viewModel.toggleSortByNearest()
+                            }
+                        },
+                        label = { Text("Urutkan dari lokasi terdekat (GPS)") },
+                        colors = chipColors
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Budget Sewa", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    FilterChip(
+                        selected = filterState.underBudget15,
+                        onClick = { viewModel.toggleBudgetFilter() },
+                        label = { Text("≤ Rp1.500.000 / bulan") },
+                        colors = chipColors
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Tipe Kos", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SEARCH_ROOM_TYPES.forEach { type ->
+                            FilterChip(
+                                selected = filterState.selectedType == type,
+                                onClick = { viewModel.selectRoomType(type) },
+                                label = { Text(type) },
+                                colors = chipColors
+                            )
+                        }
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Fasilitas Utama", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SEARCH_FACILITIES.forEach { facility ->
+                            FilterChip(
+                                selected = filterState.selectedFacility == facility,
+                                onClick = { viewModel.selectFacility(facility) },
+                                label = { Text(facility) },
+                                colors = chipColors
+                            )
+                        }
+                    }
+                }
+
+                Button(
+                    onClick = { showFilterSheet = false },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = EarthyBrown)
+                ) {
+                    Text("Tampilkan ${kosList.size} Kos", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+        }
+    }
+
+    if (showMapDialog) {
+        Dialog(onDismissRequest = { showMapDialog = false }) {
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Lokasi Kos Sekitar Kampus", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        IconButton(onClick = { showMapDialog = false }) {
+                            Icon(Icons.Default.Close, contentDescription = "Tutup peta")
+                        }
+                    }
+
+                    Image(
+                        painter = painterResource(id = R.drawable.map),
+                        contentDescription = "Peta Lokasi Kos",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(180.dp)
+                            .clip(RoundedCornerShape(12.dp)),
+                        contentScale = ContentScale.Crop
+                    )
+
+                    Text(
+                        text = "Ketuk properti untuk melihat detail kamar:",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        kosList.forEach { kos ->
+                            val distanceLabel = userDistanceLabels[kos.id]?.let { "$it dari lokasi Anda" }
+                                ?: kos.distanceToCampus
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, OutlineBorder),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        showMapDialog = false
+                                        onKosClick(kos.id)
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(kos.name, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                        Text(
+                                            text = distanceLabel,
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Text(kos.price, fontWeight = FontWeight.Bold, fontSize = 12.sp, color = EarthyBrown)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GpsStatusBanner(
+    gpsState: GpsUiState,
+    onActivateClick: () -> Unit,
+    onRefreshClick: () -> Unit,
+    onOpenAppSettings: () -> Unit,
+    onOpenLocationSettings: () -> Unit
+) {
+    val containerColor = when (gpsState) {
+        is GpsUiState.Ready -> MutedGreen.copy(alpha = 0.1f)
+        is GpsUiState.PermissionDenied -> TerracottaError.copy(alpha = 0.08f)
+        is GpsUiState.Unavailable -> WarmOchreDark.copy(alpha = 0.09f)
+        else -> MaterialTheme.colorScheme.surface
+    }
+    val borderColor = when (gpsState) {
+        is GpsUiState.Ready -> MutedGreen.copy(alpha = 0.35f)
+        is GpsUiState.PermissionDenied -> TerracottaError.copy(alpha = 0.35f)
+        is GpsUiState.Unavailable -> WarmOchreDark.copy(alpha = 0.35f)
+        else -> OutlineBorder
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            when (gpsState) {
+                GpsUiState.Idle -> {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MyLocation,
+                            contentDescription = null,
+                            tint = EarthyBrown,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Aktifkan GPS untuk jarak aktual",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    TextButton(
+                        onClick = onActivateClick,
+                        modifier = Modifier.testTag("btn_request_gps")
+                    ) {
+                        Text("Aktifkan", color = EarthyBrown, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+                }
+
+                GpsUiState.Loading -> {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(vertical = 4.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = EarthyBrown
+                        )
+                        Text(
+                            text = "Mendeteksi koordinat GPS Anda...",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                is GpsUiState.Ready -> {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.GpsFixed,
+                            contentDescription = null,
+                            tint = MutedGreenDark,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column {
+                            Text(
+                                text = "GPS aktif · Jarak dihitung otomatis",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MutedGreenDark
+                            )
+                            Text(
+                                text = "Koordinat ${LocationHelper.formatCoordinates(gpsState.coordinates.latitude, gpsState.coordinates.longitude)}",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onRefreshClick,
+                        modifier = Modifier.testTag("btn_refresh_gps")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Perbarui lokasi GPS",
+                            tint = MutedGreenDark,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                is GpsUiState.PermissionDenied -> {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.LocationOff,
+                            contentDescription = null,
+                            tint = TerracottaError,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Izin lokasi ditolak. Menggunakan jarak ke kampus.",
+                            fontSize = 12.sp,
+                            color = TerracottaError
+                        )
+                    }
+                    TextButton(
+                        onClick = if (gpsState.isPermanent) onOpenAppSettings else onActivateClick,
+                        modifier = Modifier.testTag("btn_retry_gps")
+                    ) {
+                        Text(
+                            text = if (gpsState.isPermanent) "Pengaturan" else "Izinkan",
+                            color = TerracottaError,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+
+                is GpsUiState.Unavailable -> {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.LocationOff,
+                            contentDescription = null,
+                            tint = WarmOchreDark,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = gpsState.message,
+                            fontSize = 12.sp,
+                            color = WarmOchreDark
+                        )
+                    }
+                    TextButton(
+                        onClick = onOpenLocationSettings,
+                        modifier = Modifier.testTag("btn_open_gps_settings")
+                    ) {
+                        Text("Buka GPS", color = WarmOchreDark, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+    }
+}
