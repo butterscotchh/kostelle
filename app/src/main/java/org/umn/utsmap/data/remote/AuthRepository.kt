@@ -54,7 +54,7 @@ class AuthRepository(
     ): AuthOutcome {
         val supabase = client
             ?: return AuthOutcome.Error(
-                "Supabase belum dikonfigurasi. Isi SUPABASE_URL dan SUPABASE_ANON_KEY di panel Secrets AI Studio."
+                "Supabase belum dikonfigurasi. Isi SUPABASE_URL dan SUPABASE_ANON_KEY di .env local mu."
             )
 
         val normalizedEmail = email.trim().lowercase()
