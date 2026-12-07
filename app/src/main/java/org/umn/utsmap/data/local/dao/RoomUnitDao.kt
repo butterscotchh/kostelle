@@ -16,6 +16,12 @@ interface RoomUnitDao {
     @Query("SELECT * FROM room_units WHERE kosId = :kosId AND isDeleted = 0 ORDER BY roomNumber ASC")
     fun getRoomUnitsByKos(kosId: Int): Flow<List<RoomUnitEntity>>
 
+    @Query("SELECT * FROM room_units WHERE kosId = :kosId AND isDeleted = 0 ORDER BY roomNumber ASC")
+    suspend fun getRoomUnitsByKosOnce(kosId: Int): List<RoomUnitEntity>
+
+    @Query("SELECT * FROM room_units WHERE uuid = :uuid LIMIT 1")
+    suspend fun getRoomUnitByUuid(uuid: String): RoomUnitEntity?
+
     @Query("SELECT COUNT(*) FROM room_units")
     suspend fun getRoomUnitCount(): Int
 
@@ -34,4 +40,7 @@ interface RoomUnitDao {
 
     @Query("SELECT * FROM room_units WHERE syncStatus != 'SYNCED'")
     suspend fun getPendingSyncRoomUnits(): List<RoomUnitEntity>
+
+    @Query("UPDATE room_units SET syncStatus = 'SYNCED' WHERE uuid = :uuid")
+    suspend fun markSynced(uuid: String)
 }

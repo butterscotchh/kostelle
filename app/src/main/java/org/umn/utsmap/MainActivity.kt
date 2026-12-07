@@ -19,7 +19,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         appContainer = (application as? KostellaApplication)?.container ?: AppContainer(context = this)
-        KostellaRepository.attachLocalRepository(appContainer.localRepository)
+        KostellaRepository.attachContainer(appContainer)
 
         setContent {
             KostellaTheme {

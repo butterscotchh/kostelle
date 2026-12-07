@@ -30,4 +30,7 @@ interface InvoiceDao {
 
     @Query("SELECT * FROM invoices WHERE syncStatus != 'SYNCED'")
     suspend fun getPendingSyncInvoices(): List<InvoiceEntity>
+
+    @Query("UPDATE invoices SET syncStatus = 'SYNCED' WHERE invoiceId = :invoiceId")
+    suspend fun markSynced(invoiceId: String)
 }

@@ -9,5 +9,6 @@ data class ApplicationForm(
     val rentalDuration: String,
     val startDate: String,
     val startDateIso: String = DateTimeUtils.today().toString(),
-    val notes: String
+    val notes: String,
+    val ktpImageUri: String = ""
 )

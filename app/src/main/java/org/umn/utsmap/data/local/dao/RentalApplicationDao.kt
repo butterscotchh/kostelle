@@ -30,4 +30,7 @@ interface RentalApplicationDao {
 
     @Query("SELECT * FROM rental_applications WHERE syncStatus != 'SYNCED'")
     suspend fun getPendingSyncApplications(): List<RentalApplicationEntity>
+
+    @Query("UPDATE rental_applications SET syncStatus = 'SYNCED' WHERE id = :id")
+    suspend fun markSynced(id: String)
 }

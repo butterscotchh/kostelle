@@ -19,7 +19,8 @@ data class Invoice(
     val applicationId: String = "",
     val monthIndex: Int = 1,
     val durationMonths: Int = 1,
-    val dueDateEpochDay: Long = 0L
+    val dueDateEpochDay: Long = 0L,
+    val paymentProofUri: String = ""
 )
 
 fun parseDurationMonths(rentalDuration: String): Int {

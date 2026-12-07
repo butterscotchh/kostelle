@@ -58,7 +58,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.launch
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material3.TextButton
 import org.umn.utsmap.R
+import org.umn.utsmap.data.remote.ImageRepository
+import org.umn.utsmap.ui.components.KosImagePreview
 import org.umn.utsmap.data.dummy.formatRupiah
 import org.umn.utsmap.ui.theme.EarthyBrown
 import org.umn.utsmap.ui.theme.EarthyBrownDark
@@ -80,6 +87,27 @@ fun PaymentScreen(
     val coroutineScope = rememberCoroutineScope()
     val inv = viewModel.invoice
     val isPaid = viewModel.paymentStatus == "Lunas"
+
+    val proofPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            coroutineScope.launch {
+                val uploaded = ImageRepository.saveAndUploadImage(
+                    context = context,
+                    sourceUri = uri,
+                    folder = "payments",
+                    prefix = "proof_${inv.invoiceId}"
+                )
+                if (uploaded != null) {
+                    viewModel.updatePaymentProofUri(uploaded.displayPathOrUrl)
+                    Toast.makeText(context, "Bukti pembayaran siap dilampirkan", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "Gagal memproses bukti pembayaran", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -350,6 +378,82 @@ fun PaymentScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                    }
+                }
+            }
+
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, OutlineBorder)
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Bukti Pembayaran (Opsional)",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    )
+                    if (viewModel.paymentProofUri.isNotBlank()) {
+                        KosImagePreview(
+                            imageUri = viewModel.paymentProofUri,
+                            fallbackResId = R.drawable.qris,
+                            contentDescription = "Preview Bukti Pembayaran",
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(150.dp)
+                                .clip(RoundedCornerShape(10.dp)),
+                            contentScale = ContentScale.Crop
+                        )
+                    }
+                    if (!isPaid) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    proofPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("btn_upload_payment_proof"),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, EarthyBrown)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ReceiptLong,
+                                    contentDescription = null,
+                                    tint = EarthyBrown,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = if (viewModel.paymentProofUri.isBlank()) "Upload Bukti Transfer / QRIS" else "Ganti Bukti Pembayaran",
+                                    color = EarthyBrown,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp
+                                )
+                            }
+                            if (viewModel.paymentProofUri.isNotBlank()) {
+                                TextButton(onClick = { viewModel.updatePaymentProofUri("") }) {
+                                    Text("Hapus", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    } else if (viewModel.paymentProofUri.isBlank()) {
+                        Text(
+                            text = "Pembayaran telah diverifikasi tanpa lampiran gambar.",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }

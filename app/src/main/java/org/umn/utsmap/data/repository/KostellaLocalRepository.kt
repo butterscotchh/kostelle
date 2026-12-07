@@ -81,24 +81,40 @@ class KostellaLocalRepository(
         }
 
         if (roomUnitDao.getRoomUnitCount() == 0) {
+            val knownOccupantsByKosAndRoom = buildMap<Pair<Int, String>, String> {
+                DummyData.initialApplications
+                    .filter { it.status == "Disetujui" && it.fullName.isNotBlank() }
+                    .forEach { put(it.kosId to it.roomNumber, it.fullName) }
+                DummyData.invoiceList
+                    .filter { it.tenantName.isNotBlank() }
+                    .forEach { putIfAbsent(it.kosId to it.roomNumber, it.tenantName) }
+            }
             val roomEntities = buildList {
                 DummyData.kosList.forEach { kos ->
-                    val prefix = when (kos.id) {
-                        1 -> "A"
-                        2 -> "B"
-                        3 -> "C"
-                        else -> "D"
+                    val prefix = kosPrefix(kos.id)
+                    val total = kos.totalRooms
+                    val targetOccupied = kos.occupiedRooms.coerceIn(0, total)
+                    val knownRoomsForKos = knownOccupantsByKosAndRoom
+                        .filterKeys { it.first == kos.id }
+                        .mapKeys { it.key.second }
+                    val slots = (1..total).map { index ->
+                        val roomNum = "$prefix-${index.toString().padStart(2, '0')}"
+                        val knownName = knownRoomsForKos[roomNum]
+                        Triple(index, roomNum, knownName)
                     }
-                    val occupiedCount = kos.occupiedRooms
-                    for (index in 1..kos.totalRooms) {
-                        val isOccupied = index <= occupiedCount
+                    var remainingGeneric = (targetOccupied - slots.count { it.third != null }).coerceAtLeast(0)
+                    slots.forEach { (_, roomNum, knownName) ->
+                        val occupied = knownName != null || remainingGeneric > 0
+                        if (knownName == null && occupied) {
+                            remainingGeneric--
+                        }
                         add(
                             RoomUnitEntity(
-                                uuid = UUID.nameUUIDFromBytes("room-${kos.id}-$index".toByteArray()).toString(),
+                                uuid = UUID.nameUUIDFromBytes("room-${kos.id}-$roomNum".toByteArray()).toString(),
                                 kosId = kos.id,
-                                roomNumber = "$prefix-${index.toString().padStart(2, '0')}",
-                                isOccupied = isOccupied,
-                                tenantName = if (isOccupied) "Penghuni $prefix-$index" else "",
+                                roomNumber = roomNum,
+                                isOccupied = occupied,
+                                tenantName = knownName ?: if (occupied) "Penghuni $roomNum" else "",
                                 syncStatus = SyncStatus.SYNCED,
                                 updatedAt = now
                             )
@@ -107,6 +123,29 @@ class KostellaLocalRepository(
                 }
             }
             roomUnitDao.insertAllRoomUnits(roomEntities)
+        } else {
+            // Pastikan kamar yang sudah punya data pengajuan disetujui / tagihan menampilkan nama asli penghuni
+            val knownOccupants = buildList {
+                DummyData.initialApplications
+                    .filter { it.status == "Disetujui" && it.fullName.isNotBlank() }
+                    .forEach { add(Triple(it.kosId, it.roomNumber, it.fullName)) }
+                DummyData.invoiceList
+                    .filter { it.tenantName.isNotBlank() }
+                    .forEach { add(Triple(it.kosId, it.roomNumber, it.tenantName)) }
+            }
+            knownOccupants.forEach { (kosId, roomNum, tenantName) ->
+                val units = roomUnitDao.getRoomUnitsByKosOnce(kosId)
+                val target = units.find { it.roomNumber.equals(roomNum, ignoreCase = true) }
+                if (target != null && (target.tenantName.isBlank() || target.tenantName.startsWith("Penghuni "))) {
+                    roomUnitDao.insertRoomUnit(
+                        target.copy(
+                            isOccupied = true,
+                            tenantName = tenantName,
+                            updatedAt = now
+                        )
+                    )
+                }
+            }
         }
 
         if (applicationDao.getApplicationCount() == 0) {
@@ -156,28 +195,135 @@ class KostellaLocalRepository(
         )
     }
 
+    suspend fun updateKosFavorite(kosId: Int, isFavorite: Boolean) {
+        kosDao.updateFavorite(kosId = kosId, isFavorite = isFavorite)
+    }
+
     suspend fun replaceRoomUnitsForKos(kosId: Int, totalRooms: Int, availableRooms: Int) {
-        roomUnitDao.markRoomUnitsDeletedByKos(kosId)
-        val prefix = when (kosId) {
-            1 -> "A"
-            2 -> "B"
-            3 -> "C"
-            else -> "D"
-        }
-        val occupiedCount = (totalRooms - availableRooms).coerceAtLeast(0)
+        val existingUnits = roomUnitDao.getRoomUnitsByKosOnce(kosId)
+        val prefix = kosPrefix(kosId)
+        val safeTotal = totalRooms.coerceAtLeast(1)
+        val targetOccupied = (safeTotal - availableRooms).coerceIn(0, safeTotal)
         val now = System.currentTimeMillis()
-        val units = (1..totalRooms).map { idx ->
-            RoomUnitEntity(
-                uuid = UUID.randomUUID().toString(),
-                kosId = kosId,
-                roomNumber = "$prefix-${idx.toString().padStart(2, '0')}",
-                isOccupied = idx <= occupiedCount,
-                tenantName = if (idx <= occupiedCount) "Penghuni $prefix-$idx" else "",
-                syncStatus = SyncStatus.PENDING_CREATE,
-                updatedAt = now
+
+        val existingByRoom = existingUnits.associateBy { it.roomNumber.uppercase() }
+        val toMarkDeleted = existingUnits.filter { unit ->
+            val indexNum = unit.roomNumber.substringAfterLast("-").toIntOrNull()
+            indexNum == null || indexNum > safeTotal
+        }
+        toMarkDeleted.forEach { unit ->
+            roomUnitDao.insertRoomUnit(
+                unit.copy(
+                    isDeleted = true,
+                    syncStatus = SyncStatus.PENDING_DELETE,
+                    updatedAt = now
+                )
             )
         }
-        roomUnitDao.insertAllRoomUnits(units)
+
+        val namedOccupiedCount = (1..safeTotal).count { idx ->
+            val roomNum = "$prefix-${idx.toString().padStart(2, '0')}"
+            val existing = existingByRoom[roomNum.uppercase()]
+            existing != null && existing.isOccupied && existing.tenantName.isNotBlank() && !existing.tenantName.startsWith("Penghuni ")
+        }
+        var genericNeeded = (targetOccupied - namedOccupiedCount).coerceAtLeast(0)
+
+        val updatedUnits = (1..safeTotal).map { idx ->
+            val roomNum = "$prefix-${idx.toString().padStart(2, '0')}"
+            val existing = existingByRoom[roomNum.uppercase()]
+            val hasNamedOccupant = existing != null &&
+                existing.isOccupied &&
+                existing.tenantName.isNotBlank() &&
+                !existing.tenantName.startsWith("Penghuni ")
+
+            val shouldOccupy = hasNamedOccupant || (genericNeeded > 0).also { if (it) genericNeeded-- }
+            val resolvedName = when {
+                hasNamedOccupant -> existing!!.tenantName
+                shouldOccupy -> existing?.tenantName?.takeIf { it.isNotBlank() } ?: "Penghuni $roomNum"
+                else -> ""
+            }
+            val changed = existing == null || existing.isOccupied != shouldOccupy || existing.tenantName != resolvedName
+            RoomUnitEntity(
+                uuid = existing?.uuid ?: UUID.randomUUID().toString(),
+                kosId = kosId,
+                roomNumber = roomNum,
+                isOccupied = shouldOccupy,
+                tenantName = resolvedName,
+                syncStatus = when {
+                    existing == null -> SyncStatus.PENDING_CREATE
+                    changed && existing.syncStatus == SyncStatus.SYNCED -> SyncStatus.PENDING_UPDATE
+                    else -> existing.syncStatus
+                },
+                updatedAt = if (changed) now else existing?.updatedAt ?: now
+            )
+        }
+        roomUnitDao.insertAllRoomUnits(updatedUnits)
+    }
+
+    suspend fun assignOccupantToRoom(kosId: Int, roomNumber: String, tenantName: String) {
+        val now = System.currentTimeMillis()
+        val existingUnits = roomUnitDao.getRoomUnitsByKosOnce(kosId)
+        val matched = existingUnits.find { it.roomNumber.equals(roomNumber.trim(), ignoreCase = true) }
+        val cleanName = tenantName.trim()
+        if (matched != null) {
+            roomUnitDao.insertRoomUnit(
+                matched.copy(
+                    isOccupied = cleanName.isNotEmpty(),
+                    tenantName = cleanName,
+                    syncStatus = if (matched.syncStatus == SyncStatus.PENDING_CREATE) {
+                        SyncStatus.PENDING_CREATE
+                    } else {
+                        SyncStatus.PENDING_UPDATE
+                    },
+                    updatedAt = now
+                )
+            )
+        } else {
+            roomUnitDao.insertRoomUnit(
+                RoomUnitEntity(
+                    uuid = UUID.randomUUID().toString(),
+                    kosId = kosId,
+                    roomNumber = roomNumber.trim().ifBlank { "${kosPrefix(kosId)}-01" },
+                    isOccupied = cleanName.isNotEmpty(),
+                    tenantName = cleanName,
+                    syncStatus = SyncStatus.PENDING_CREATE,
+                    updatedAt = now
+                )
+            )
+        }
+    }
+
+    suspend fun updateRoomOccupant(
+        roomUnitUuid: String,
+        isOccupied: Boolean,
+        tenantName: String
+    ): RoomUnitEntity? {
+        val existing = roomUnitDao.getRoomUnitByUuid(roomUnitUuid) ?: return null
+        val now = System.currentTimeMillis()
+        val cleanName = if (isOccupied) tenantName.trim().ifBlank { "Penghuni ${existing.roomNumber}" } else ""
+        val updated = existing.copy(
+            isOccupied = isOccupied,
+            tenantName = cleanName,
+            syncStatus = if (existing.syncStatus == SyncStatus.PENDING_CREATE) {
+                SyncStatus.PENDING_CREATE
+            } else {
+                SyncStatus.PENDING_UPDATE
+            },
+            updatedAt = now
+        )
+        roomUnitDao.insertRoomUnit(updated)
+        return updated
+    }
+
+    suspend fun getOccupiedRoomCount(kosId: Int): Int {
+        return roomUnitDao.getRoomUnitsByKosOnce(kosId).count { it.isOccupied }
+    }
+
+    private fun kosPrefix(kosId: Int): String = when (kosId) {
+        1 -> "A"
+        2 -> "B"
+        3 -> "C"
+        else -> "D"
     }
 
     suspend fun softDeleteKos(kosId: Int) {
@@ -292,4 +438,87 @@ class KostellaLocalRepository(
 
     suspend fun getActiveAccount(): LocalAccountEntity? = localAccountDao.getActiveAccount()
     suspend fun getAllAccountsOnce(): List<LocalAccountEntity> = localAccountDao.getAllAccountsOnce()
+
+    suspend fun getPendingSyncKos(): List<KosEntity> = kosDao.getPendingSyncKos()
+    suspend fun getPendingSyncRoomUnits(): List<RoomUnitEntity> = roomUnitDao.getPendingSyncRoomUnits()
+    suspend fun getPendingSyncApplications(): List<RentalApplicationEntity> = applicationDao.getPendingSyncApplications()
+    suspend fun getPendingSyncInvoices(): List<InvoiceEntity> = invoiceDao.getPendingSyncInvoices()
+    suspend fun getPendingSyncNotifications(): List<NotificationEntity> = notificationDao.getPendingSyncNotifications()
+
+    suspend fun markKosSynced(kosId: Int) = kosDao.markSynced(kosId)
+    suspend fun markRoomUnitSynced(uuid: String) = roomUnitDao.markSynced(uuid)
+    suspend fun markApplicationSynced(id: String) = applicationDao.markSynced(id)
+    suspend fun markInvoiceSynced(invoiceId: String) = invoiceDao.markSynced(invoiceId)
+    suspend fun markNotificationSynced(id: String) = notificationDao.markSynced(id)
+
+    suspend fun mergeRemoteKos(remoteList: List<KosEntity>) {
+        if (remoteList.isEmpty()) return
+        val toInsert = mutableListOf<KosEntity>()
+        remoteList.forEach { remote ->
+            val local = kosDao.getKosById(remote.id)
+            if (local == null || local.syncStatus == SyncStatus.SYNCED || remote.updatedAt >= local.updatedAt) {
+                toInsert += remote.copy(
+                    isFavorite = local?.isFavorite ?: remote.isFavorite,
+                    syncStatus = SyncStatus.SYNCED
+                )
+            }
+        }
+        if (toInsert.isNotEmpty()) {
+            kosDao.insertAllKos(toInsert)
+        }
+    }
+
+    suspend fun mergeRemoteRoomUnits(remoteList: List<RoomUnitEntity>) {
+        if (remoteList.isEmpty()) return
+        val pendingIds = roomUnitDao.getPendingSyncRoomUnits().associateBy { it.uuid }
+        val toInsert = remoteList.filter { remote ->
+            val localPending = pendingIds[remote.uuid]
+            localPending == null || remote.updatedAt >= localPending.updatedAt
+        }.map { it.copy(syncStatus = SyncStatus.SYNCED) }
+        if (toInsert.isNotEmpty()) {
+            roomUnitDao.insertAllRoomUnits(toInsert)
+        }
+    }
+
+    suspend fun mergeRemoteApplications(remoteList: List<RentalApplicationEntity>) {
+        if (remoteList.isEmpty()) return
+        val toInsert = mutableListOf<RentalApplicationEntity>()
+        remoteList.forEach { remote ->
+            val local = applicationDao.getApplicationById(remote.id)
+            if (local == null || local.syncStatus == SyncStatus.SYNCED || remote.updatedAt >= local.updatedAt) {
+                toInsert += remote.copy(syncStatus = SyncStatus.SYNCED)
+            }
+        }
+        if (toInsert.isNotEmpty()) {
+            applicationDao.insertAllApplications(toInsert)
+        }
+    }
+
+    suspend fun mergeRemoteInvoices(remoteList: List<InvoiceEntity>) {
+        if (remoteList.isEmpty()) return
+        val toInsert = mutableListOf<InvoiceEntity>()
+        remoteList.forEach { remote ->
+            val local = invoiceDao.getInvoiceById(remote.invoiceId)
+            if (local == null || local.syncStatus == SyncStatus.SYNCED || remote.updatedAt >= local.updatedAt) {
+                toInsert += remote.copy(syncStatus = SyncStatus.SYNCED)
+            }
+        }
+        if (toInsert.isNotEmpty()) {
+            invoiceDao.insertAllInvoices(toInsert)
+        }
+    }
+
+    suspend fun mergeRemoteNotifications(remoteList: List<NotificationEntity>) {
+        if (remoteList.isEmpty()) return
+        val toInsert = mutableListOf<NotificationEntity>()
+        remoteList.forEach { remote ->
+            val local = notificationDao.getNotificationById(remote.id)
+            if (local == null || local.syncStatus == SyncStatus.SYNCED || remote.updatedAt >= local.updatedAt) {
+                toInsert += remote.copy(syncStatus = SyncStatus.SYNCED)
+            }
+        }
+        if (toInsert.isNotEmpty()) {
+            notificationDao.insertAllNotifications(toInsert)
+        }
+    }
 }

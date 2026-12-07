@@ -1,17 +1,11 @@
 package org.umn.utsmap.ui.screen.owner
 
-import android.Manifest
-import android.app.Activity
-import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,47 +15,44 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MeetingRoom
-import androidx.compose.material.icons.filled.MyLocation
-import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,34 +62,28 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.app.ActivityCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import kotlinx.coroutines.launch
 import org.umn.utsmap.data.dummy.formatRupiah
 import org.umn.utsmap.data.model.Kos
-import org.umn.utsmap.location.GpsUiState
-import org.umn.utsmap.location.LocationHelper
-import org.umn.utsmap.ui.components.KosImagePreview
-import org.umn.utsmap.ui.components.KosMapView
 import org.umn.utsmap.ui.components.KosPhoto
 import org.umn.utsmap.ui.components.OwnerBottomBar
-import org.umn.utsmap.ui.components.resolveKosImageRes
 import org.umn.utsmap.ui.theme.EarthyBrown
+import org.umn.utsmap.ui.theme.EarthyBrownDark
 import org.umn.utsmap.ui.theme.MutedGreen
 import org.umn.utsmap.ui.theme.MutedGreenDark
 import org.umn.utsmap.ui.theme.OutlineBorder
 import org.umn.utsmap.ui.theme.TerracottaError
-import org.umn.utsmap.util.ImageStorageHelper
+import org.umn.utsmap.ui.theme.WarmOchreDark
+import org.umn.utsmap.ui.theme.WarmSand
 
 private val OWNER_STATUS_FILTERS = listOf("Semua", "Kosong", "Penuh")
-private val OWNER_ROOM_TYPES = listOf("Putri", "Putra", "Campur")
-private val OWNER_FACILITIES = listOf("AC", "Wi-Fi", "KM dalam", "Parkir", "Dapur", "Meja Kerja")
+private val ROOM_OCCUPANCY_FILTERS = listOf("Semua", "Terisi", "Kosong")
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ManageRoomsScreen(
     viewModel: ManageRoomsViewModel = viewModel(),
@@ -107,24 +92,64 @@ fun ManageRoomsScreen(
     val context = LocalContext.current
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val statusFilter by viewModel.statusFilter.collectAsStateWithLifecycle()
-    val kosList by viewModel.kosList.collectAsStateWithLifecycle()
+    val kosDetails by viewModel.kosList.collectAsStateWithLifecycle()
+    val selectedKosDetail by viewModel.selectedKosDetail.collectAsStateWithLifecycle()
+    val roomFilter by viewModel.roomFilter.collectAsStateWithLifecycle()
     val gpsState by viewModel.gpsState.collectAsStateWithLifecycle()
 
     var showEditorSheet by remember { mutableStateOf(false) }
     var editingKos by remember { mutableStateOf<Kos?>(null) }
     var kosToDelete by remember { mutableStateOf<Kos?>(null) }
+    var roomToEdit by remember { mutableStateOf<RoomOccupantDetail?>(null) }
+
+    BackHandler(enabled = selectedKosDetail != null) {
+        viewModel.selectKos(null)
+    }
 
     Scaffold(
         topBar = {
+            val activeDetail = selectedKosDetail
             TopAppBar(
                 title = {
-                    Column {
-                        Text("Kelola Properti", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    if (activeDetail != null) {
                         Text(
-                            text = "${kosList.size} properti kos terdaftar",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = activeDetail.kos.name,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
+                    } else {
+                        Text("Kamar & Properti", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    }
+                },
+                navigationIcon = {
+                    if (activeDetail != null) {
+                        IconButton(
+                            onClick = { viewModel.selectKos(null) },
+                            modifier = Modifier.testTag("btn_back_manage_kos")
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali ke daftar kos")
+                        }
+                    }
+                },
+                actions = {
+                    if (activeDetail != null) {
+                        IconButton(
+                            onClick = {
+                                editingKos = activeDetail.kos
+                                showEditorSheet = true
+                            },
+                            modifier = Modifier.testTag("btn_edit_kos_${activeDetail.kos.id}")
+                        ) {
+                            Icon(Icons.Default.Edit, contentDescription = "Edit kos", tint = EarthyBrown)
+                        }
+                        IconButton(
+                            onClick = { kosToDelete = activeDetail.kos },
+                            modifier = Modifier.testTag("btn_delete_kos_${activeDetail.kos.id}")
+                        ) {
+                            Icon(Icons.Default.Delete, contentDescription = "Hapus kos", tint = TerracottaError)
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
@@ -134,93 +159,111 @@ fun ManageRoomsScreen(
             OwnerBottomBar(selectedTab = 1, onTabSelected = onTabSelected)
         },
         floatingActionButton = {
-            FloatingActionButton(
-                onClick = {
-                    editingKos = null
-                    showEditorSheet = true
-                },
-                containerColor = EarthyBrown,
-                contentColor = Color.White,
-                modifier = Modifier.testTag("fab_add_kos")
-            ) {
-                Icon(Icons.Default.Add, contentDescription = "Tambah Kos")
+            if (selectedKosDetail == null) {
+                FloatingActionButton(
+                    onClick = {
+                        editingKos = null
+                        showEditorSheet = true
+                    },
+                    containerColor = EarthyBrown,
+                    contentColor = Color.White,
+                    modifier = Modifier.testTag("fab_add_kos")
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = "Tambah Kos")
+                }
             }
         },
         containerColor = MaterialTheme.colorScheme.background
     ) { paddingValues ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues)
-                .padding(horizontal = 20.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { viewModel.updateSearchQuery(it) },
-                placeholder = { Text("Cari nama kos atau alamat...") },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = EarthyBrown) },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
+        val activeDetail = selectedKosDetail
+        if (activeDetail != null) {
+            OwnerKosDetailView(
+                detail = activeDetail,
+                roomFilter = roomFilter,
+                onRoomFilterSelected = { viewModel.setRoomFilter(it) },
+                onRoomClick = { room -> roomToEdit = room },
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("owner_search_kos")
+                    .fillMaxSize()
+                    .padding(paddingValues)
             )
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OWNER_STATUS_FILTERS.forEach { filter ->
-                    FilterChip(
-                        selected = statusFilter == filter,
-                        onClick = { viewModel.setStatusFilter(filter) },
-                        label = {
-                            Text(
-                                when (filter) {
-                                    "Kosong" -> "Kamar Tersedia"
-                                    "Penuh" -> "Penuh"
-                                    else -> "Semua"
-                                }
-                            )
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = EarthyBrown,
-                            selectedLabelColor = Color.White
-                        )
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(paddingValues)
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .widthIn(max = 600.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { viewModel.updateSearchQuery(it) },
+                        placeholder = { Text("Cari kos atau nama penghuni...") },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = EarthyBrown) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("owner_search_kos")
                     )
-                }
-            }
 
-            if (kosList.isEmpty()) {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.MeetingRoom,
-                            contentDescription = null,
-                            tint = EarthyBrown.copy(alpha = 0.55f),
-                            modifier = Modifier.size(48.dp)
-                        )
-                        Text("Belum ada properti yang cocok", fontWeight = FontWeight.Medium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OWNER_STATUS_FILTERS.forEach { filter ->
+                            FilterChip(
+                                selected = statusFilter == filter,
+                                onClick = { viewModel.setStatusFilter(filter) },
+                                label = {
+                                    Text(
+                                        when (filter) {
+                                            "Kosong" -> "Ada Kamar Kosong"
+                                            "Penuh" -> "Penuh"
+                                            else -> "Semua"
+                                        }
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = EarthyBrown,
+                                    selectedLabelColor = Color.White
+                                )
+                            )
+                        }
                     }
-                }
-            } else {
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    contentPadding = PaddingValues(bottom = 84.dp)
-                ) {
-                    items(kosList, key = { it.id }) { kos ->
-                        OwnerKosManageCard(
-                            kos = kos,
-                            onEditClick = {
-                                editingKos = kos
-                                showEditorSheet = true
-                            },
-                            onDeleteClick = { kosToDelete = kos }
-                        )
+
+                    if (kosDetails.isEmpty()) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.MeetingRoom,
+                                    contentDescription = null,
+                                    tint = EarthyBrown.copy(alpha = 0.55f),
+                                    modifier = Modifier.size(48.dp)
+                                )
+                                Text("Belum ada properti yang cocok", fontWeight = FontWeight.Medium)
+                            }
+                        }
+                    } else {
+                        LazyColumn(
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            contentPadding = PaddingValues(bottom = 84.dp)
+                        ) {
+                            items(kosDetails, key = { it.kos.id }) { detail ->
+                                SimpleOwnerKosRow(
+                                    detail = detail,
+                                    onClick = { viewModel.selectKos(detail.kos.id) }
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -228,7 +271,7 @@ fun ManageRoomsScreen(
     }
 
     if (showEditorSheet) {
-        KosFormBottomSheet(
+        OwnerKosFormSheet(
             initialKos = editingKos,
             gpsState = gpsState,
             onRequestGps = { viewModel.refreshUserLocation(context) },
@@ -253,6 +296,21 @@ fun ManageRoomsScreen(
                     imageUri = imageUri
                 )
                 showEditorSheet = false
+            }
+        )
+    }
+
+    roomToEdit?.let { targetRoom ->
+        RoomOccupantEditDialog(
+            room = targetRoom,
+            onDismiss = { roomToEdit = null },
+            onSave = { isOccupied, tenantName ->
+                viewModel.updateRoomOccupant(
+                    roomUnitUuid = targetRoom.unit.uuid,
+                    isOccupied = isOccupied,
+                    tenantName = tenantName
+                )
+                roomToEdit = null
             }
         )
     }
@@ -284,544 +342,464 @@ fun ManageRoomsScreen(
 }
 
 @Composable
-private fun OwnerKosManageCard(
-    kos: Kos,
-    onEditClick: () -> Unit,
-    onDeleteClick: () -> Unit
+private fun SimpleOwnerKosRow(
+    detail: OwnerKosDetail,
+    onClick: () -> Unit
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    val kos = detail.kos
+    val total = kos.totalRooms.coerceAtLeast(1)
+    val occupancyFraction = (detail.occupiedCount.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+    val occupantSummary = when {
+        detail.namedOccupantsPreview.isEmpty() -> "${detail.occupiedCount} terisi · ${detail.emptyCount} kosong"
+        detail.namedOccupantsPreview.size <= 2 -> detail.namedOccupantsPreview.joinToString(", ")
+        else -> "${detail.namedOccupantsPreview.take(2).joinToString(", ")} +${detail.namedOccupantsPreview.size - 2} lainnya"
+    }
+
+    Surface(
+        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("owner_kos_card_${kos.id}"),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, OutlineBorder)
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            KosPhoto(
+                kosId = kos.id,
+                imageRes = kos.imageRes,
+                imageUri = kos.imageUri,
+                contentDescription = kos.name,
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(RoundedCornerShape(10.dp)),
+                contentScale = ContentScale.Crop
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                KosPhoto(
-                    kosId = kos.id,
-                    imageRes = kos.imageRes,
-                    imageUri = kos.imageUri,
-                    contentDescription = kos.name,
-                    modifier = Modifier
-                        .size(72.dp)
-                        .clip(RoundedCornerShape(12.dp)),
-                    contentScale = ContentScale.Crop
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = kos.name,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        color = EarthyBrownDark,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (detail.emptyCount > 0) "${detail.emptyCount} kosong" else "Penuh",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (detail.emptyCount > 0) MutedGreenDark else TerracottaError
+                    )
+                }
+                Text(
+                    text = "${kos.roomType} · ${formatRupiah(kos.priceInt)}/bln",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
                 )
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                LinearProgressIndicator(
+                    progress = { occupancyFraction },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp)),
+                    color = if (detail.emptyCount == 0) EarthyBrown else MutedGreen,
+                    trackColor = WarmSand
+                )
+                Text(
+                    text = occupantSummary,
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = "Lihat detail kamar",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun OwnerKosDetailView(
+    detail: OwnerKosDetail,
+    roomFilter: String,
+    onRoomFilterSelected: (String) -> Unit,
+    onRoomClick: (RoomOccupantDetail) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val kos = detail.kos
+    val filteredRooms = remember(detail.rooms, roomFilter) {
+        when (roomFilter) {
+            "Terisi" -> detail.rooms.filter { it.unit.isOccupied }
+            "Kosong" -> detail.rooms.filter { !it.unit.isOccupied }
+            else -> detail.rooms
+        }
+    }
+
+    Box(
+        modifier = modifier,
+        contentAlignment = Alignment.TopCenter
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 600.dp),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    KosPhoto(
+                        kosId = kos.id,
+                        imageRes = kos.imageRes,
+                        imageUri = kos.imageUri,
+                        contentDescription = kos.name,
+                        modifier = Modifier
+                            .size(72.dp)
+                            .clip(RoundedCornerShape(12.dp)),
+                        contentScale = ContentScale.Crop
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         Text(
-                            text = kos.name,
+                            text = "${kos.roomType} · ${formatRupiah(kos.priceInt)} / bulan",
                             fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp,
-                            modifier = Modifier.weight(1f)
+                            color = EarthyBrown,
+                            fontSize = 14.sp
                         )
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = if (kos.availableRooms > 0) MutedGreen.copy(alpha = 0.16f) else TerracottaError.copy(alpha = 0.14f)
-                        ) {
+                        Text(
+                            text = kos.address,
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (kos.facilities.isNotEmpty()) {
                             Text(
-                                text = if (kos.availableRooms > 0) "Sisa ${kos.availableRooms}/${kos.totalRooms} kamar" else "Penuh",
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                text = kos.facilities.joinToString(" · "),
                                 fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (kos.availableRooms > 0) MutedGreenDark else TerracottaError
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
-                    Text(
-                        text = "${kos.roomType} · ${kos.address}",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
-                    )
-                    Text(
-                        text = "GPS: ${LocationHelper.formatCoordinates(kos.latitude, kos.longitude)}",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = "${formatRupiah(kos.priceInt)} / bulan",
-                        fontWeight = FontWeight.Bold,
-                        color = EarthyBrown,
-                        fontSize = 14.sp
-                    )
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedButton(
-                    onClick = onEditClick,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("btn_edit_kos_${kos.id}"),
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, OutlineBorder)
+            item {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = WarmSand.copy(alpha = 0.65f)
                 ) {
-                    Icon(Icons.Default.Edit, contentDescription = null, tint = EarthyBrown, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Edit Properti", color = EarthyBrown, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        StatCounter(label = "Total Kamar", value = "${kos.totalRooms}")
+                        StatCounter(label = "Terisi", value = "${detail.occupiedCount}", accentColor = EarthyBrownDark)
+                        StatCounter(label = "Kosong", value = "${detail.emptyCount}", accentColor = MutedGreenDark)
+                    }
                 }
-                OutlinedButton(
-                    onClick = onDeleteClick,
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("btn_delete_kos_${kos.id}"),
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, TerracottaError.copy(alpha = 0.45f))
-                ) {
-                    Icon(
-                        Icons.Default.Delete,
-                        contentDescription = "Hapus kos",
-                        tint = TerracottaError,
-                        modifier = Modifier.size(18.dp)
+            }
+
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Daftar Kamar & Penghuni",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        color = EarthyBrownDark
                     )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ROOM_OCCUPANCY_FILTERS.forEach { filter ->
+                            FilterChip(
+                                selected = roomFilter == filter,
+                                onClick = { onRoomFilterSelected(filter) },
+                                label = { Text(filter) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = EarthyBrown,
+                                    selectedLabelColor = Color.White
+                                )
+                            )
+                        }
+                    }
                 }
+            }
+
+            if (filteredRooms.isEmpty()) {
+                item {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, OutlineBorder)
+                    ) {
+                        Text(
+                            text = "Tidak ada kamar pada kategori ini.",
+                            modifier = Modifier.padding(16.dp),
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            } else {
+                item {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, OutlineBorder)
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            filteredRooms.forEachIndexed { index, room ->
+                                RoomOccupantRow(
+                                    room = room,
+                                    onClick = { onRoomClick(room) }
+                                )
+                                if (index < filteredRooms.lastIndex) {
+                                    HorizontalDivider(color = OutlineBorder.copy(alpha = 0.7f))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                Spacer(modifier = Modifier.height(16.dp))
             }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun KosFormBottomSheet(
-    initialKos: Kos?,
-    gpsState: GpsUiState,
-    onRequestGps: () -> Unit,
-    onPermissionDenied: (Boolean) -> Unit,
-    onDismiss: () -> Unit,
-    onSave: (
-        name: String,
-        address: String,
-        roomType: String,
-        priceInt: Int,
-        electricityFee: Int,
-        waterFee: Int,
-        laundryFee: Int,
-        availableRooms: Int,
-        totalRooms: Int,
-        distanceToCampus: String,
-        facilities: List<String>,
-        latitude: Double?,
-        longitude: Double?,
-        imageUri: String
-    ) -> Unit
+private fun StatCounter(
+    label: String,
+    value: String,
+    accentColor: Color = EarthyBrownDark
 ) {
-    val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
-    var name by remember { mutableStateOf(initialKos?.name ?: "") }
-    var address by remember { mutableStateOf(initialKos?.address ?: "") }
-    var roomType by remember { mutableStateOf(initialKos?.roomType ?: "Putri") }
-    var priceText by remember { mutableStateOf((initialKos?.priceInt ?: 1250000).toString()) }
-    var elecText by remember { mutableStateOf((initialKos?.electricityFee ?: 100000).toString()) }
-    var waterText by remember { mutableStateOf((initialKos?.waterFee ?: 50000).toString()) }
-    var laundryText by remember { mutableStateOf((initialKos?.laundryFee ?: 75000).toString()) }
-    var availText by remember { mutableStateOf((initialKos?.availableRooms ?: 3).toString()) }
-    var totalText by remember { mutableStateOf((initialKos?.totalRooms ?: 8).toString()) }
-    var distanceText by remember { mutableStateOf(initialKos?.distanceToCampus ?: "900 m ke UGM") }
-    var latText by remember { mutableStateOf((initialKos?.latitude ?: -7.7689).toString()) }
-    var lngText by remember { mutableStateOf((initialKos?.longitude ?: 110.3765).toString()) }
-    var imageUri by remember { mutableStateOf(initialKos?.imageUri ?: "") }
-    var fillCoordinatesFromGps by remember { mutableStateOf(false) }
-    var selectedFacilities by remember {
-        mutableStateOf(initialKos?.facilities?.toSet() ?: setOf("AC", "Wi-Fi", "KM dalam"))
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            text = value,
+            fontWeight = FontWeight.ExtraBold,
+            fontSize = 18.sp,
+            color = accentColor
+        )
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
+}
 
-    val kosPhotoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
-            coroutineScope.launch {
-                val savedPath = ImageStorageHelper.copyUriToInternalStorage(context, uri, "kos")
-                if (savedPath != null) {
-                    imageUri = savedPath
-                } else {
-                    Toast.makeText(context, "Gagal memproses foto kos", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
-    }
+@Composable
+private fun RoomOccupantRow(
+    room: RoomOccupantDetail,
+    onClick: () -> Unit
+) {
+    val isOccupied = room.unit.isOccupied
+    val subLine = buildList {
+        if (room.tenantPhone.isNotBlank()) add(room.tenantPhone)
+        if (room.rentalDuration.isNotBlank()) add(room.rentalDuration)
+        if (room.latestInvoiceStatus != null) add(room.latestInvoiceStatus)
+    }.joinToString(" · ")
 
-    val gpsLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) { result ->
-        val granted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
-            result[Manifest.permission.ACCESS_COARSE_LOCATION] == true
-        if (granted) {
-            fillCoordinatesFromGps = true
-            onRequestGps()
-        } else {
-            val activity = context as? Activity
-            val canAskAgain = activity != null && (
-                ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.ACCESS_COARSE_LOCATION) ||
-                    ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.ACCESS_FINE_LOCATION)
-                )
-            onPermissionDenied(!canAskAgain)
-            Toast.makeText(context, "Izin lokasi ditolak.", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    LaunchedEffect(gpsState, fillCoordinatesFromGps) {
-        if (fillCoordinatesFromGps && gpsState is GpsUiState.Ready) {
-            latText = String.format(java.util.Locale.US, "%.5f", gpsState.coordinates.latitude)
-            lngText = String.format(java.util.Locale.US, "%.5f", gpsState.coordinates.longitude)
-            fillCoordinatesFromGps = false
-        }
-    }
-
-    val parsedTotal = totalText.toIntOrNull() ?: 0
-    val parsedAvail = availText.toIntOrNull() ?: -1
-    val roomCountInvalid = parsedTotal >= 1 && parsedAvail > parsedTotal
-    val isValid = name.isNotBlank() &&
-        address.isNotBlank() &&
-        (priceText.toIntOrNull() ?: 0) > 0 &&
-        parsedTotal >= 1 &&
-        parsedAvail in 0..parsedTotal
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+            .testTag("room_unit_row_${room.unit.roomNumber}"),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        Surface(
+            modifier = Modifier.width(58.dp),
+            shape = RoundedCornerShape(8.dp),
+            color = if (isOccupied) WarmSand else MaterialTheme.colorScheme.background,
+            border = if (isOccupied) null else BorderStroke(1.dp, OutlineBorder)
         ) {
-            Text(
-                text = if (initialKos == null) "Tambah Kos Baru" else "Edit Info Kos",
-                fontWeight = FontWeight.Bold,
-                fontSize = 18.sp
-            )
-
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Foto Properti Kos", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                KosImagePreview(
-                    imageUri = imageUri,
-                    fallbackResId = resolveKosImageRes(initialKos?.id ?: 1, initialKos?.imageRes ?: "kos1"),
-                    contentDescription = "Preview Foto Kos",
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(150.dp)
-                        .clip(RoundedCornerShape(12.dp)),
-                    contentScale = ContentScale.Crop
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            kosPhotoPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("btn_pick_kos_photo"),
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, EarthyBrown)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.PhotoCamera,
-                            contentDescription = null,
-                            tint = EarthyBrown,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (imageUri.isBlank()) "Upload / Ganti Foto Kos" else "Ganti Foto Kos",
-                            color = EarthyBrown,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                    if (imageUri.isNotBlank()) {
-                        TextButton(onClick = { imageUri = "" }) {
-                            Text("Reset", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
-                        }
-                    }
-                }
-            }
-
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                label = { Text("Nama Kos *") },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("form_kos_name")
-            )
-
-            OutlinedTextField(
-                value = address,
-                onValueChange = { address = it },
-                label = { Text("Alamat Lengkap *") },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("form_kos_address")
-            )
-
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Tipe Kos", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OWNER_ROOM_TYPES.forEach { type ->
-                        FilterChip(
-                            selected = roomType == type,
-                            onClick = { roomType = type },
-                            label = { Text(type) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = EarthyBrown.copy(alpha = 0.14f),
-                                selectedLabelColor = EarthyBrown
-                            )
-                        )
-                    }
-                }
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = priceText,
-                    onValueChange = { if (it.all(Char::isDigit)) priceText = it },
-                    label = { Text("Harga / bln") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(1f)
-                )
-                OutlinedTextField(
-                    value = distanceText,
-                    onValueChange = { distanceText = it },
-                    label = { Text("Jarak Kampus") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = availText,
-                    onValueChange = { if (it.all(Char::isDigit)) availText = it },
-                    label = { Text("Kamar Tersedia") },
-                    isError = roomCountInvalid,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(1f)
-                )
-                OutlinedTextField(
-                    value = totalText,
-                    onValueChange = { if (it.all(Char::isDigit)) totalText = it },
-                    label = { Text("Total Kamar") },
-                    isError = roomCountInvalid,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            if (roomCountInvalid) {
-                Text(
-                    text = "Jumlah kamar tersedia tidak boleh melebihi total kamar.",
-                    color = TerracottaError,
-                    fontSize = 12.sp
-                )
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = elecText,
-                    onValueChange = { if (it.all(Char::isDigit)) elecText = it },
-                    label = { Text("Listrik") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(1f)
-                )
-                OutlinedTextField(
-                    value = waterText,
-                    onValueChange = { if (it.all(Char::isDigit)) waterText = it },
-                    label = { Text("Air") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(1f)
-                )
-                OutlinedTextField(
-                    value = laundryText,
-                    onValueChange = { if (it.all(Char::isDigit)) laundryText = it },
-                    label = { Text("Laundry") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Koordinat GPS Properti", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = latText,
-                        onValueChange = { latText = it },
-                        label = { Text("Latitude") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = lngText,
-                        onValueChange = { lngText = it },
-                        label = { Text("Longitude") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                OutlinedButton(
-                    onClick = {
-                        if (LocationHelper.hasLocationPermission(context)) {
-                            fillCoordinatesFromGps = true
-                            onRequestGps()
-                        } else {
-                            gpsLauncher.launch(LocationHelper.locationPermissions)
-                        }
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("btn_owner_use_gps"),
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, EarthyBrown)
-                ) {
-                    if (gpsState is GpsUiState.Loading && fillCoordinatesFromGps) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = EarthyBrown
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Mengambil koordinat GPS...", color = EarthyBrown, fontSize = 13.sp)
-                    } else {
-                        Icon(Icons.Default.MyLocation, contentDescription = null, tint = EarthyBrown, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Gunakan Lokasi Saat Ini (GPS)", color = EarthyBrown, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-                val previewLat = latText.toDoubleOrNull()
-                val previewLng = lngText.toDoubleOrNull()
-                if (previewLat != null && previewLng != null) {
-                    val previewKos = (initialKos ?: Kos(
-                        id = 0,
-                        name = name.ifBlank { "Properti Baru" },
-                        category = "",
-                        address = address,
-                        price = "${formatRupiah(priceText.toIntOrNull() ?: 1200000)} /bulan",
-                        rating = 5.0,
-                        reviewCount = 1,
-                        distanceToCampus = distanceText,
-                        facilities = selectedFacilities.toList(),
-                        imageRes = "kos1"
-                    )).copy(
-                        name = name.ifBlank { initialKos?.name ?: "Properti Baru" },
-                        latitude = previewLat,
-                        longitude = previewLng
-                    )
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(140.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, OutlineBorder)
-                    ) {
-                        KosMapView(
-                            kosList = listOf(previewKos),
-                            userCoordinates = (gpsState as? GpsUiState.Ready)?.coordinates,
-                            selectedKosId = previewKos.id,
-                            isSingleKosMode = true,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                }
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Fasilitas", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    OWNER_FACILITIES.forEach { fac ->
-                        val selected = selectedFacilities.contains(fac)
-                        FilterChip(
-                            selected = selected,
-                            onClick = {
-                                selectedFacilities = if (selected) selectedFacilities - fac else selectedFacilities + fac
-                            },
-                            label = { Text(fac) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = EarthyBrown.copy(alpha = 0.14f),
-                                selectedLabelColor = EarthyBrown
-                            )
-                        )
-                    }
-                }
-            }
-
-            Button(
-                onClick = {
-                    onSave(
-                        name,
-                        address,
-                        roomType,
-                        priceText.toIntOrNull() ?: 1200000,
-                        elecText.toIntOrNull() ?: 100000,
-                        waterText.toIntOrNull() ?: 50000,
-                        laundryText.toIntOrNull() ?: 75000,
-                        availText.toIntOrNull() ?: 1,
-                        totalText.toIntOrNull() ?: 1,
-                        distanceText,
-                        selectedFacilities.toList(),
-                        latText.toDoubleOrNull(),
-                        lngText.toDoubleOrNull(),
-                        imageUri
-                    )
-                },
-                enabled = isValid,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-                    .testTag("btn_save_kos"),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = EarthyBrown)
+            Box(
+                modifier = Modifier.padding(vertical = 8.dp),
+                contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = if (initialKos == null) "Simpan Kos Baru" else "Perbarui Info Kos",
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold
+                    text = room.unit.roomNumber,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    color = if (isOccupied) EarthyBrownDark else MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-
-            Spacer(modifier = Modifier.height(16.dp))
         }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (isOccupied) {
+                    Icon(
+                        imageVector = Icons.Default.Person,
+                        contentDescription = null,
+                        tint = EarthyBrown,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+                Text(
+                    text = if (isOccupied) room.displayTenantName else "Kamar kosong",
+                    fontWeight = if (isOccupied) FontWeight.SemiBold else FontWeight.Normal,
+                    fontSize = 14.sp,
+                    color = if (isOccupied) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (isOccupied && subLine.isNotBlank()) {
+                Text(
+                    text = subLine,
+                    fontSize = 11.sp,
+                    color = if (room.latestInvoiceStatus == "Belum dibayar") WarmOchreDark else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        Text(
+            text = if (isOccupied) "Terisi" else "Tersedia",
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (isOccupied) EarthyBrown else MutedGreenDark
+        )
     }
+}
+
+@Composable
+private fun RoomOccupantEditDialog(
+    room: RoomOccupantDetail,
+    onDismiss: () -> Unit,
+    onSave: (isOccupied: Boolean, tenantName: String) -> Unit
+) {
+    var isOccupied by remember { mutableStateOf(room.unit.isOccupied) }
+    var tenantName by remember {
+        mutableStateOf(
+            if (room.unit.isOccupied) room.displayTenantName else ""
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text("Kamar ${room.unit.roomNumber}", fontWeight = FontWeight.Bold)
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (room.tenantEmail.isNotBlank() || room.tenantPhone.isNotBlank() || room.latestInvoiceStatus != null) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        color = WarmSand.copy(alpha = 0.6f)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            if (room.tenantEmail.isNotBlank()) {
+                                Text("Email: ${room.tenantEmail}", fontSize = 12.sp)
+                            }
+                            if (room.tenantPhone.isNotBlank()) {
+                                Text("No. HP: ${room.tenantPhone}", fontSize = 12.sp)
+                            }
+                            if (room.rentalDuration.isNotBlank()) {
+                                Text("Durasi sewa: ${room.rentalDuration}", fontSize = 12.sp)
+                            }
+                            if (room.latestInvoiceStatus != null) {
+                                Text("Tagihan terakhir: ${room.latestInvoiceStatus}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Status kamar terisi", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Switch(
+                        checked = isOccupied,
+                        onCheckedChange = { isOccupied = it },
+                        colors = SwitchDefaults.colors(checkedTrackColor = EarthyBrown)
+                    )
+                }
+
+                if (isOccupied) {
+                    OutlinedTextField(
+                        value = tenantName,
+                        onValueChange = { tenantName = it },
+                        label = { Text("Nama Penghuni") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("input_room_tenant_name")
+                    )
+                } else {
+                    Text(
+                        text = "Kamar akan ditandai kosong dan menambah jumlah kamar tersedia.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(isOccupied, tenantName) },
+                colors = ButtonDefaults.buttonColors(containerColor = EarthyBrown),
+                modifier = Modifier.testTag("btn_save_room_occupant")
+            ) {
+                Text("Simpan", color = Color.White, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Batal", color = EarthyBrown)
+            }
+        }
+    )
 }

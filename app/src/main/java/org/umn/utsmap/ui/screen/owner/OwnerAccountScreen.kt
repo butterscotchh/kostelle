@@ -61,7 +61,10 @@ import org.umn.utsmap.ui.theme.EarthyBrown
 import org.umn.utsmap.ui.theme.MutedGreen
 import org.umn.utsmap.ui.theme.MutedGreenDark
 import org.umn.utsmap.ui.theme.OutlineBorder
-import org.umn.utsmap.util.ImageStorageHelper
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.Sync
+import org.umn.utsmap.data.remote.ImageRepository
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -80,10 +83,20 @@ fun OwnerAccountScreen(
     ) { uri ->
         if (uri != null) {
             coroutineScope.launch {
-                val savedPath = ImageStorageHelper.copyUriToInternalStorage(context, uri, "pfp")
-                if (savedPath != null) {
-                    viewModel.updateProfileImage(savedPath)
-                    Toast.makeText(context, "Foto profil pemilik berhasil diperbarui", Toast.LENGTH_SHORT).show()
+                val uploaded = ImageRepository.saveAndUploadImage(
+                    context = context,
+                    sourceUri = uri,
+                    folder = "avatars",
+                    prefix = "pfp_owner"
+                )
+                if (uploaded != null) {
+                    viewModel.updateProfileImage(uploaded.displayPathOrUrl)
+                    val msg = if (uploaded.uploadedToRemote) {
+                        "Foto profil pemilik berhasil diunggah ke cloud"
+                    } else {
+                        "Foto profil pemilik disimpan secara lokal"
+                    }
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                 } else {
                     Toast.makeText(context, "Gagal menyimpan foto profil", Toast.LENGTH_SHORT).show()
                 }
@@ -252,6 +265,73 @@ fun OwnerAccountScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         lineHeight = 17.sp
                     )
+                }
+            }
+
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, OutlineBorder)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = if (state.isSupabaseConfigured && state.pendingSyncCount == 0) {
+                                Icons.Default.CloudDone
+                            } else {
+                                Icons.Default.CloudOff
+                            },
+                            contentDescription = null,
+                            tint = if (state.isSupabaseConfigured && state.pendingSyncCount == 0) MutedGreen else EarthyBrown
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = when {
+                                    !state.isSupabaseConfigured -> "Penyimpanan Lokal (Offline)"
+                                    state.isSyncing -> "Menyinkronkan ke Supabase..."
+                                    state.pendingSyncCount > 0 -> "${state.pendingSyncCount} perubahan menunggu sync"
+                                    else -> "Data Tersinkronisasi ke Cloud"
+                                },
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            )
+                            val sub = state.syncError
+                                ?: state.lastSyncedAtLabel.takeIf { it.isNotBlank() }?.let { "Terakhir sync: $it" }
+                                ?: "Semua perubahan otomatis antre saat offline"
+                            Text(
+                                text = sub,
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    if (state.isSupabaseConfigured) {
+                        TextButton(
+                            onClick = { viewModel.triggerSyncNow() },
+                            enabled = !state.isSyncing,
+                            modifier = Modifier.testTag("btn_owner_sync_now")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Sync,
+                                contentDescription = null,
+                                tint = EarthyBrown,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.size(4.dp))
+                            Text("Sync", color = EarthyBrown, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                    }
                 }
             }
 

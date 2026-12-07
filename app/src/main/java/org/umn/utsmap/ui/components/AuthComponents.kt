@@ -52,6 +52,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.umn.utsmap.data.repository.UserRole
 import org.umn.utsmap.ui.theme.EarthyBrown
 import org.umn.utsmap.ui.theme.MutedGreen
 import org.umn.utsmap.ui.theme.MutedGreenDark
@@ -231,6 +232,77 @@ fun GuestGateCard(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+fun AuthRoleSelector(
+    selectedRole: UserRole,
+    onRoleSelected: (UserRole) -> Unit,
+    tenantTag: String,
+    ownerTag: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, OutlineBorder)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            AuthRoleOption(
+                label = "Pencari Kos",
+                selected = selectedRole != UserRole.OWNER,
+                selectedColor = EarthyBrown,
+                onClick = { onRoleSelected(UserRole.TENANT) },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(tenantTag)
+            )
+            AuthRoleOption(
+                label = "Pemilik Kos",
+                selected = selectedRole == UserRole.OWNER,
+                selectedColor = MutedGreenDark,
+                onClick = { onRoleSelected(UserRole.OWNER) },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(ownerTag)
+            )
+        }
+    }
+}
+
+@Composable
+private fun AuthRoleOption(
+    label: String,
+    selected: Boolean,
+    selectedColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier.height(48.dp),
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) selectedColor else Color.Transparent
+    ) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                fontSize = 13.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
         }
     }
 }

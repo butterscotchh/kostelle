@@ -27,6 +27,7 @@ data class InvoiceEntity(
     val monthIndex: Int = 1,
     val durationMonths: Int = 1,
     val dueDateEpochDay: Long = 0L,
+    val paymentProofUri: String = "",
     val syncStatus: String = SyncStatus.SYNCED,
     val updatedAt: Long = System.currentTimeMillis(),
     val isDeleted: Boolean = false

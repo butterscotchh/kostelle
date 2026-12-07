@@ -26,17 +26,31 @@ data class AccountUiState(
     val favoriteKos: List<Kos> = emptyList(),
     val favoriteDistanceLabels: Map<Int, String> = emptyMap(),
     val activeApplicationCount: Int = 0,
-    val unpaidInvoiceCount: Int = 0
+    val unpaidInvoiceCount: Int = 0,
+    val pendingSyncCount: Int = 0,
+    val isSyncing: Boolean = false,
+    val isSupabaseConfigured: Boolean = false,
+    val lastSyncedAtLabel: String = "",
+    val syncError: String? = null
 )
 
 class AccountViewModel : ViewModel() {
+    private val syncInfoFlow = combine(
+        KostellaRepository.pendingSyncCount,
+        KostellaRepository.syncState
+    ) { pendingCount, syncState ->
+        pendingCount to syncState
+    }
+
     val uiState: StateFlow<AccountUiState> = combine(
         KostellaRepository.userSession,
         KostellaRepository.kosList,
         KostellaRepository.applications,
         KostellaRepository.invoices,
-        KostellaRepository.gpsState
-    ) { session, kosList, apps, invoices, gps ->
+        combine(KostellaRepository.gpsState, syncInfoFlow) { gps, sync -> gps to sync }
+    ) { session, kosList, apps, invoices, gpsAndSync ->
+        val (gps, syncInfo) = gpsAndSync
+        val (pendingCount, syncState) = syncInfo
         val isGuest = !session.isLoggedIn
         val favoriteKos = kosList.filter { it.isFavorite }
         val coords = (gps as? GpsUiState.Ready)?.coordinates
@@ -71,7 +85,12 @@ class AccountViewModel : ViewModel() {
             },
             unpaidInvoiceCount = if (isGuest) 0 else invoices.count {
                 it.tenantEmail.equals(session.email.trim(), ignoreCase = true) && it.status != "Lunas"
-            }
+            },
+            pendingSyncCount = pendingCount,
+            isSyncing = syncState.isSyncing,
+            isSupabaseConfigured = syncState.isSupabaseConfigured,
+            lastSyncedAtLabel = syncState.lastSyncedAtLabel,
+            syncError = syncState.lastError
         )
     }.stateIn(
         scope = viewModelScope,
@@ -101,6 +120,10 @@ class AccountViewModel : ViewModel() {
 
     fun updateProfileImage(profileImageUri: String) {
         KostellaRepository.updateProfileImage(profileImageUri)
+    }
+
+    fun triggerSyncNow() {
+        KostellaRepository.triggerBackgroundSync()
     }
 
     fun logoutToLanding() {

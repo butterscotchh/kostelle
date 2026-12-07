@@ -1,9 +1,48 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
     alias(libs.plugins.androidx.room)
 }
+
+fun readEnvSecret(key: String, fallback: String = ""): String {
+    fun parseEnvFile(file: java.io.File, keyName: String): String? {
+        if (!file.exists()) return null
+        for (rawLine in file.readLines()) {
+            val line = rawLine.trim()
+            if (line.isEmpty() || line.startsWith("#")) continue
+            val eqIndex = line.indexOf('=')
+            if (eqIndex <= 0) continue
+            val k = line.substring(0, eqIndex).trim()
+            if (k == keyName) {
+                return line.substring(eqIndex + 1)
+                    .trim()
+                    .removeSurrounding("\"")
+                    .removeSurrounding("'")
+                    .takeIf { it.isNotEmpty() }
+            }
+        }
+        return null
+    }
+
+    parseEnvFile(rootProject.file(".env"), key)?.let { return it }
+    providers.environmentVariable(key).orNull
+        ?.trim()
+        ?.removeSurrounding("\"")
+        ?.removeSurrounding("'")
+        ?.takeIf { it.isNotEmpty() }
+        ?.let { return it }
+    parseEnvFile(rootProject.file(".env.example"), key)?.let { return it }
+    return fallback
+}
+
+fun escapeBuildConfigString(value: String): String {
+    return value.replace("\\", "\\\\").replace("\"", "\\\"")
+}
+
+val supabaseUrl = readEnvSecret("SUPABASE_URL", "https://your-project.supabase.co")
+val supabaseAnonKey = readEnvSecret("SUPABASE_ANON_KEY", "")
 
 android {
     namespace = "org.umn.utsmap"
@@ -15,6 +54,9 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "1.0"
+
+        buildConfigField("String", "SUPABASE_URL", "\"${escapeBuildConfigString(supabaseUrl)}\"")
+        buildConfigField("String", "SUPABASE_ANON_KEY", "\"${escapeBuildConfigString(supabaseAnonKey)}\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -44,6 +86,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
@@ -69,6 +112,13 @@ dependencies {
     implementation(libs.play.services.location)
     implementation(libs.coil.compose)
     implementation(libs.osmdroid.android)
+    implementation(libs.kotlinx.serialization.json)
+    implementation(platform(libs.supabase.bom))
+    implementation(libs.supabase.auth)
+    implementation(libs.supabase.postgrest)
+    implementation(libs.supabase.storage)
+    implementation(libs.ktor.client.android)
+    implementation(libs.androidx.datastore.preferences)
     ksp(libs.androidx.room.compiler)
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))

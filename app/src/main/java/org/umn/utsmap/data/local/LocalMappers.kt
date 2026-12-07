@@ -84,7 +84,8 @@ fun RentalApplicationEntity.toDomain(): RentalApplication = RentalApplication(
     notes = notes,
     status = status,
     invoiceId = invoiceId,
-    submittedAt = submittedAt
+    submittedAt = submittedAt,
+    ktpImageUri = ktpImageUri
 )
 
 fun RentalApplication.toEntity(
@@ -109,6 +110,7 @@ fun RentalApplication.toEntity(
     status = status,
     invoiceId = invoiceId,
     submittedAt = submittedAt,
+    ktpImageUri = ktpImageUri,
     syncStatus = syncStatus,
     updatedAt = updatedAt,
     isDeleted = isDeleted
@@ -133,7 +135,8 @@ fun InvoiceEntity.toDomain(): Invoice = Invoice(
     applicationId = applicationId,
     monthIndex = monthIndex,
     durationMonths = durationMonths,
-    dueDateEpochDay = dueDateEpochDay
+    dueDateEpochDay = dueDateEpochDay,
+    paymentProofUri = paymentProofUri
 )
 
 fun Invoice.toEntity(
@@ -162,6 +165,7 @@ fun Invoice.toEntity(
     monthIndex = monthIndex,
     durationMonths = durationMonths,
     dueDateEpochDay = dueDateEpochDay,
+    paymentProofUri = paymentProofUri,
     syncStatus = syncStatus,
     updatedAt = updatedAt,
     isDeleted = isDeleted

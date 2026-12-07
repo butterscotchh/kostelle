@@ -178,12 +178,12 @@ org.umn.utsmap/
 - [x] Implementasikan `LocationHelper` menggunakan `FusedLocationProviderClient` (`getCurrentLocation` + fallback `lastLocation`) tanpa blocking UI.
 - [x] Integrasikan tombol aktifkan GPS, filter **Terdekat**, badge jarak aktual di `SearchScreen` & `DetailScreen`, tombol **Buka Rute di Maps**, serta tombol **Ambil Koordinat Saat Ini** di form `ManageRoomsScreen` (Pemilik Kos) lengkap dengan handling status izin ditolak / loading / error.
 
-### CHECKPOINT 5 — Online Database (Supabase), Auth Asli, Storage, DataStore & RLS (Modul 10, 11, 12)
+### CHECKPOINT 5 — Online Database (Supabase), Auth Asli, Storage, DataStore & RLS (Modul 10, 11, 12) (Selesai)
 **Target:** Backend online CRUD nyata, autentikasi 2 peran (Pencari Kos & Pemilik Kos) via Supabase Auth, upload foto/dokumen, dan persistensi sesi aman.
-- [ ] Konfigurasi `BuildConfig.SUPABASE_URL` & `BuildConfig.SUPABASE_ANON_KEY` via `.env` / `.env.example` + Secrets Gradle Plugin (tanpa `local.properties`).
-- [ ] Tambahkan `supabase-bom` (`postgrest-kt`, `storage-kt`, `auth-kt`), `ktor-client-android`, `kotlinx-serialization`, `coil-compose`, dan `androidx-datastore-preferences`.
-- [ ] Buat `SupabaseConfig` (`KotlinXSerializer`, `Postgrest`, `Storage`, `Auth` dengan `autoLoadFromStorage` & `alwaysAutoRefresh`) + DTO `@Serializable` (`@SerialName("snake_case")`) + `ImageRepository` (`PickVisualMedia` / kamera untuk foto bukti bayar, KTP, dan foto kos).
-- [ ] Sambungkan `AuthRepository` / `SupabaseAuthRepository`, `AuthValidator`, `Exception.toMessage()`, `AuthViewModel` ke `LoginScreen`/`RegisterScreen`, observasi `sessionStatus`, DataStore untuk preferensi/role, serta SQL Schema + RLS policies di Supabase.
+- [x] Konfigurasi `BuildConfig.SUPABASE_URL` & `BuildConfig.SUPABASE_ANON_KEY` via `.env` / `.env.example` + Gradle BuildConfig injection (tanpa `local.properties`).
+- [x] Tambahkan `supabase-bom` (`postgrest-kt`, `storage-kt`, `auth-kt`), `ktor-client-android`, `kotlinx-serialization`, `coil-compose`, dan `androidx-datastore-preferences`.
+- [x] Buat `SupabaseConfig` (`KotlinXSerializer`, `Postgrest`, `Storage`, `Auth` dengan `autoLoadFromStorage` & `alwaysAutoRefresh`) + DTO `@Serializable` (`@SerialName("snake_case")`) + `ImageRepository` (`PickVisualMedia` untuk PFP, foto kos, KTP, dan bukti bayar).
+- [x] Sambungkan `AuthRepository`, `AuthValidator`, `Exception.toUserFriendlyMessage()`, `AuthViewModel` ke `LoginScreen`/`RegisterScreen`, observasi `sessionStatus`, DataStore untuk preferensi/role, serta SQL Schema + RLS policies di `supabase/schema.sql`.
 
 ### CHECKPOINT 6 — WorkManager Auto-Sync & Notifikasi Lokal (Modul 13 & RUBRIC #4)
 **Target:** Sinkronisasi otomatis offline -> online tanpa tombol manual + indikator status sinkronisasi yang jelas.

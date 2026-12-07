@@ -30,4 +30,7 @@ interface NotificationDao {
 
     @Query("SELECT * FROM notifications WHERE syncStatus != 'SYNCED'")
     suspend fun getPendingSyncNotifications(): List<NotificationEntity>
+
+    @Query("UPDATE notifications SET syncStatus = 'SYNCED' WHERE id = :id")
+    suspend fun markSynced(id: String)
 }

@@ -41,4 +41,7 @@ interface KosDao {
 
     @Query("UPDATE kos SET syncStatus = 'SYNCED' WHERE id = :kosId")
     suspend fun markSynced(kosId: Int)
+
+    @Query("UPDATE kos SET isFavorite = :isFavorite WHERE id = :kosId")
+    suspend fun updateFavorite(kosId: Int, isFavorite: Boolean)
 }

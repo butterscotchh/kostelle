@@ -15,8 +15,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -44,6 +47,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import org.umn.utsmap.data.repository.UserRole
+import org.umn.utsmap.ui.components.AuthRoleSelector
 import org.umn.utsmap.ui.components.EmailTextField
 import org.umn.utsmap.ui.components.MessageBanner
 import org.umn.utsmap.ui.components.PasswordTextField
@@ -130,7 +134,15 @@ fun RegisterScreen(
                     )
                 }
 
+                AuthRoleSelector(
+                    selectedRole = state.role,
+                    onRoleSelected = { viewModel.updateRole(it) },
+                    tenantTag = "tab_register_role_tenant",
+                    ownerTag = "tab_register_role_owner"
+                )
+
                 state.errorMessage?.let { MessageBanner(message = it, isError = true) }
+                state.infoMessage?.let { MessageBanner(message = it, isError = false) }
 
                 OutlinedTextField(
                     value = state.fullName,
@@ -192,12 +204,27 @@ fun RegisterScreen(
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = EarthyBrown)
                 ) {
-                    Text(
-                        text = if (isOwner) "Daftar Mitra Pemilik" else "Buat Akun",
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                        fontSize = 15.sp
-                    )
+                    if (state.isLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            color = Color.White,
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = "Mendaftarkan...",
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            fontSize = 15.sp
+                        )
+                    } else {
+                        Text(
+                            text = if (isOwner) "Daftar Mitra Pemilik" else "Buat Akun",
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            fontSize = 15.sp
+                        )
+                    }
                 }
 
                 Row(

@@ -1,6 +1,7 @@
 package org.umn.utsmap.data.repository
 
 import android.content.Context
+import io.github.jan.supabase.auth.status.SessionStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -11,8 +12,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.umn.utsmap.data.dummy.DummyData
 import org.umn.utsmap.data.dummy.formatRupiah
+import org.umn.utsmap.data.local.SessionPreferences
 import org.umn.utsmap.data.local.SyncStatus
 import org.umn.utsmap.data.local.entity.RoomUnitEntity
 import org.umn.utsmap.data.local.toDomain
@@ -23,6 +27,15 @@ import org.umn.utsmap.data.model.Kos
 import org.umn.utsmap.data.model.NotificationItem
 import org.umn.utsmap.data.model.RentalApplication
 import org.umn.utsmap.data.model.parseDurationMonths
+import org.umn.utsmap.data.remote.AuthOutcome
+import org.umn.utsmap.data.remote.AuthRepository
+import org.umn.utsmap.data.remote.ImageRepository
+import org.umn.utsmap.data.remote.SupabaseConfig
+import org.umn.utsmap.data.remote.SupabaseRemoteDataSource
+import org.umn.utsmap.data.remote.toLocalEntity
+import org.umn.utsmap.data.remote.toRemoteDto
+import org.umn.utsmap.data.remote.toUserFriendlyMessage
+import org.umn.utsmap.di.AppContainer
 import org.umn.utsmap.location.GpsUiState
 import org.umn.utsmap.location.LocationHelper
 import org.umn.utsmap.util.DateTimeUtils
@@ -36,6 +49,7 @@ enum class UserRole {
 data class UserSession(
     val isLoggedIn: Boolean = false,
     val isGuest: Boolean = false,
+    val userId: String = "",
     val fullName: String = "",
     val email: String = "",
     val phoneNumber: String = "",
@@ -59,13 +73,30 @@ data class RegisteredAccount(
     val profileImageUri: String = ""
 )
 
+data class SyncUiState(
+    val isSyncing: Boolean = false,
+    val isSupabaseConfigured: Boolean = SupabaseConfig.isConfigured,
+    val lastSyncedAtLabel: String = "",
+    val lastError: String? = null
+)
+
 @OptIn(ExperimentalCoroutinesApi::class)
 object KostellaRepository {
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val dbWriteDispatcher = Dispatchers.IO.limitedParallelism(1)
+    private val syncMutex = Mutex()
 
     @Volatile
     private var localRepository: KostellaLocalRepository? = null
+
+    @Volatile
+    private var remoteDataSource: SupabaseRemoteDataSource? = null
+
+    @Volatile
+    private var authRepository: AuthRepository? = null
+
+    @Volatile
+    private var sessionPreferences: SessionPreferences? = null
 
     private val _userSession = MutableStateFlow(UserSession())
     val userSession: StateFlow<UserSession> = _userSession.asStateFlow()
@@ -95,11 +126,28 @@ object KostellaRepository {
     private val _pendingSyncCount = MutableStateFlow(0)
     val pendingSyncCount: StateFlow<Int> = _pendingSyncCount.asStateFlow()
 
+    private val _syncState = MutableStateFlow(SyncUiState(isSupabaseConfigured = SupabaseConfig.isConfigured))
+    val syncState: StateFlow<SyncUiState> = _syncState.asStateFlow()
+
     private val _gpsState = MutableStateFlow<GpsUiState>(GpsUiState.Idle)
     val gpsState: StateFlow<GpsUiState> = _gpsState.asStateFlow()
 
     @Volatile
     private var locationUpdatesJob: Job? = null
+
+    @Synchronized
+    fun attachContainer(container: AppContainer) {
+        if (remoteDataSource == null) {
+            remoteDataSource = container.remoteDataSource
+        }
+        if (authRepository == null) {
+            authRepository = container.authRepository
+        }
+        if (sessionPreferences == null) {
+            sessionPreferences = container.sessionPreferences
+        }
+        attachLocalRepository(container.localRepository)
+    }
 
     @Synchronized
     fun attachLocalRepository(repo: KostellaLocalRepository) {
@@ -122,6 +170,10 @@ object KostellaRepository {
                     profileImageUri = account.profileImageUri
                 )
             }
+
+            restorePersistedSession(repo)
+            observeSupabaseSessionStatus(repo)
+            refreshPublicCatalogFromRemote()
 
             ioScope.launch {
                 repo.allKos.collect { entities ->
@@ -169,6 +221,94 @@ object KostellaRepository {
             ioScope.launch {
                 repo.pendingSyncCount.collect { count ->
                     _pendingSyncCount.value = count
+                }
+            }
+        }
+    }
+
+    private suspend fun restorePersistedSession(repo: KostellaLocalRepository) {
+        val prefsSnapshot = sessionPreferences?.getSnapshot()
+        val activeLocal = repo.getActiveAccount()
+        when {
+            activeLocal != null -> {
+                val role = if (activeLocal.role == UserRole.OWNER.name) UserRole.OWNER else UserRole.TENANT
+                _activeRole.value = role
+                _userSession.value = UserSession(
+                    isLoggedIn = true,
+                    isGuest = false,
+                    userId = prefsSnapshot?.userId.orEmpty(),
+                    fullName = activeLocal.fullName,
+                    email = activeLocal.email,
+                    phoneNumber = activeLocal.phoneNumber,
+                    address = activeLocal.address,
+                    occupationOrBusiness = activeLocal.occupationOrBusiness,
+                    emergencyOrBankInfo = activeLocal.emergencyOrBankInfo,
+                    bio = activeLocal.bio,
+                    profileImageUri = activeLocal.profileImageUri,
+                    role = role
+                )
+            }
+            prefsSnapshot?.isGuest == true -> {
+                _activeRole.value = UserRole.TENANT
+                _userSession.value = UserSession(
+                    isLoggedIn = false,
+                    isGuest = true,
+                    fullName = "Guest",
+                    email = "Belum masuk akun",
+                    role = UserRole.TENANT
+                )
+            }
+        }
+    }
+
+    private fun observeSupabaseSessionStatus(repo: KostellaLocalRepository) {
+        val auth = authRepository ?: return
+        if (!auth.isSupabaseConfigured) return
+        ioScope.launch {
+            auth.sessionStatusFlow.collect { status ->
+                when (status) {
+                    is SessionStatus.Authenticated -> {
+                        val user = status.session.user
+                        if (user != null) {
+                            val restored = auth.fetchAccountFromAuthenticatedUser(user)
+                            if (restored != null) {
+                                val (userId, account) = restored
+                                registeredAccounts[account.email.lowercase()] = account
+                                _activeRole.value = account.role
+                                _userSession.value = UserSession(
+                                    isLoggedIn = true,
+                                    isGuest = false,
+                                    userId = userId,
+                                    fullName = account.fullName,
+                                    email = account.email,
+                                    phoneNumber = account.phoneNumber,
+                                    address = account.address,
+                                    occupationOrBusiness = account.occupationOrBusiness,
+                                    emergencyOrBankInfo = account.emergencyOrBankInfo,
+                                    bio = account.bio,
+                                    profileImageUri = account.profileImageUri,
+                                    role = account.role
+                                )
+                                persistAccountRecord(account)
+                                triggerBackgroundSync()
+                            }
+                        }
+                    }
+                    is SessionStatus.NotAuthenticated -> {
+                        if (status.isSignOut && _userSession.value.isLoggedIn) {
+                            _activeRole.value = UserRole.NONE
+                            _userSession.value = UserSession()
+                            ioScope.launch(dbWriteDispatcher) {
+                                repo.clearActiveAccountSessions()
+                            }
+                        }
+                    }
+                    is SessionStatus.RefreshFailure -> {
+                        _syncState.update {
+                            it.copy(lastError = "Mode offline aktif: sesi lokal dipertahankan.")
+                        }
+                    }
+                    is SessionStatus.Initializing -> Unit
                 }
             }
         }
@@ -230,11 +370,11 @@ object KostellaRepository {
             email = "Belum masuk akun",
             role = UserRole.TENANT
         )
-        localRepository?.let { repo ->
-            ioScope.launch(dbWriteDispatcher) {
-                repo.clearActiveAccountSessions()
-            }
+        ioScope.launch(dbWriteDispatcher) {
+            sessionPreferences?.saveGuestSession()
+            localRepository?.clearActiveAccountSessions()
         }
+        refreshPublicCatalogFromRemote()
     }
 
     fun setPendingRentKosId(kosId: Int?) {
@@ -247,84 +387,79 @@ object KostellaRepository {
         return target
     }
 
-    fun signInWithRole(email: String, role: UserRole): String? {
+    suspend fun signInWithRole(email: String, password: String, role: UserRole): AuthOutcome {
         val normalizedEmail = email.trim().lowercase()
-        val existing = registeredAccounts[normalizedEmail]
-        if (existing != null && existing.role != role) {
-            val expectedLabel = if (existing.role == UserRole.OWNER) "Pemilik Kos" else "Pencari Kos"
-            return "Email ini sudah terdaftar sebagai $expectedLabel. Gunakan akun atau portal yang sesuai."
+        val cached = registeredAccounts[normalizedEmail]
+        val authRepo = authRepository
+        if (authRepo != null) {
+            return when (val outcome = authRepo.signIn(normalizedEmail, password, role, cached)) {
+                is AuthOutcome.Success -> {
+                    val account = outcome.account
+                    registeredAccounts[normalizedEmail] = account
+                    _activeRole.value = account.role
+                    _userSession.value = UserSession(
+                        isLoggedIn = true,
+                        isGuest = false,
+                        userId = outcome.userId,
+                        fullName = account.fullName,
+                        email = account.email,
+                        phoneNumber = account.phoneNumber,
+                        address = account.address,
+                        occupationOrBusiness = account.occupationOrBusiness,
+                        emergencyOrBankInfo = account.emergencyOrBankInfo,
+                        bio = account.bio,
+                        profileImageUri = account.profileImageUri,
+                        role = account.role
+                    )
+                    persistAccountRecord(account)
+                    triggerBackgroundSync()
+                    outcome
+                }
+                is AuthOutcome.RequiresEmailConfirmation,
+                is AuthOutcome.Error -> outcome
+            }
         }
-
-        val resolvedName = existing?.fullName ?: normalizedEmail.substringBefore("@")
-            .replace('.', ' ')
-            .replace('_', ' ')
-            .split(" ")
-            .filter { it.isNotBlank() }
-            .joinToString(" ") { part -> part.replaceFirstChar { it.uppercase() } }
-            .ifBlank { if (role == UserRole.OWNER) "Pemilik Kos" else "Penghuni Kos" }
-
-        val accountRecord = existing ?: RegisteredAccount(
-            email = normalizedEmail,
-            fullName = resolvedName,
-            role = role
-        )
-        registeredAccounts[normalizedEmail] = accountRecord
-
-        _activeRole.value = role
-        _userSession.value = UserSession(
-            isLoggedIn = true,
-            isGuest = false,
-            fullName = accountRecord.fullName,
-            email = normalizedEmail,
-            phoneNumber = accountRecord.phoneNumber,
-            address = accountRecord.address,
-            occupationOrBusiness = accountRecord.occupationOrBusiness,
-            emergencyOrBankInfo = accountRecord.emergencyOrBankInfo,
-            bio = accountRecord.bio,
-            profileImageUri = accountRecord.profileImageUri,
-            role = role
-        )
-        persistAccountRecord(accountRecord)
-        return null
+        return AuthOutcome.Error("Layanan autentikasi belum siap.")
     }
 
-    fun registerWithRole(email: String, fullName: String, role: UserRole): String? {
+    suspend fun registerWithRole(
+        email: String,
+        password: String,
+        fullName: String,
+        role: UserRole
+    ): AuthOutcome {
         val normalizedEmail = email.trim().lowercase()
-        val existing = registeredAccounts[normalizedEmail]
-        if (existing != null && existing.role != role) {
-            val expectedLabel = if (existing.role == UserRole.OWNER) "Pemilik Kos" else "Pencari Kos"
-            return "Email ini sudah digunakan oleh akun $expectedLabel. Pencari dan Pemilik menggunakan akun terpisah."
+        val cached = registeredAccounts[normalizedEmail]
+        val authRepo = authRepository
+        if (authRepo != null) {
+            return when (val outcome = authRepo.register(normalizedEmail, password, fullName, role, cached)) {
+                is AuthOutcome.Success -> {
+                    val account = outcome.account
+                    registeredAccounts[normalizedEmail] = account
+                    _activeRole.value = account.role
+                    _userSession.value = UserSession(
+                        isLoggedIn = true,
+                        isGuest = false,
+                        userId = outcome.userId,
+                        fullName = account.fullName,
+                        email = account.email,
+                        phoneNumber = account.phoneNumber,
+                        address = account.address,
+                        occupationOrBusiness = account.occupationOrBusiness,
+                        emergencyOrBankInfo = account.emergencyOrBankInfo,
+                        bio = account.bio,
+                        profileImageUri = account.profileImageUri,
+                        role = account.role
+                    )
+                    persistAccountRecord(account)
+                    triggerBackgroundSync()
+                    outcome
+                }
+                is AuthOutcome.RequiresEmailConfirmation,
+                is AuthOutcome.Error -> outcome
+            }
         }
-
-        val cleanName = fullName.trim()
-        val accountRecord = RegisteredAccount(
-            email = normalizedEmail,
-            fullName = cleanName,
-            role = role,
-            phoneNumber = existing?.phoneNumber.orEmpty(),
-            address = existing?.address.orEmpty(),
-            occupationOrBusiness = existing?.occupationOrBusiness.orEmpty(),
-            emergencyOrBankInfo = existing?.emergencyOrBankInfo.orEmpty(),
-            bio = existing?.bio.orEmpty(),
-            profileImageUri = existing?.profileImageUri.orEmpty()
-        )
-        registeredAccounts[normalizedEmail] = accountRecord
-        _activeRole.value = role
-        _userSession.value = UserSession(
-            isLoggedIn = true,
-            isGuest = false,
-            fullName = cleanName,
-            email = normalizedEmail,
-            phoneNumber = accountRecord.phoneNumber,
-            address = accountRecord.address,
-            occupationOrBusiness = accountRecord.occupationOrBusiness,
-            emergencyOrBankInfo = accountRecord.emergencyOrBankInfo,
-            bio = accountRecord.bio,
-            profileImageUri = accountRecord.profileImageUri,
-            role = role
-        )
-        persistAccountRecord(accountRecord)
-        return null
+        return AuthOutcome.Error("Layanan pendaftaran belum siap.")
     }
 
     fun updateProfile(
@@ -372,6 +507,20 @@ object KostellaRepository {
             )
             registeredAccounts[normalizedEmail] = accountRecord
             persistAccountRecord(accountRecord)
+            ioScope.launch {
+                val finalImage = ImageRepository.uploadLocalFileToSupabase(
+                    localPath = resolvedImageUri,
+                    folder = "avatars",
+                    fileKey = "pfp"
+                ) ?: resolvedImageUri
+                val finalRecord = accountRecord.copy(profileImageUri = finalImage)
+                if (finalImage != resolvedImageUri) {
+                    _userSession.update { it.copy(profileImageUri = finalImage) }
+                    registeredAccounts[normalizedEmail] = finalRecord
+                    persistAccountRecord(finalRecord)
+                }
+                authRepository?.pushProfileUpdate(finalRecord)
+            }
         }
     }
 
@@ -412,10 +561,9 @@ object KostellaRepository {
         pendingRentKosId = null
         _activeRole.value = UserRole.NONE
         _userSession.value = UserSession()
-        localRepository?.let { repo ->
-            ioScope.launch(dbWriteDispatcher) {
-                repo.clearActiveAccountSessions()
-            }
+        ioScope.launch(dbWriteDispatcher) {
+            authRepository?.signOut()
+            localRepository?.clearActiveAccountSessions()
         }
     }
 
@@ -446,7 +594,7 @@ object KostellaRepository {
         val target = updatedKos ?: return
         localRepository?.let { repo ->
             ioScope.launch(dbWriteDispatcher) {
-                repo.upsertKos(target.toEntity(syncStatus = SyncStatus.PENDING_UPDATE))
+                repo.updateKosFavorite(target.id, target.isFavorite)
             }
         }
     }
@@ -484,7 +632,8 @@ object KostellaRepository {
             notes = form.notes.trim(),
             status = "Menunggu ACC",
             invoiceId = "",
-            submittedAt = nowTimestamp
+            submittedAt = nowTimestamp,
+            ktpImageUri = form.ktpImageUri
         )
 
         val newNotif = NotificationItem(
@@ -517,6 +666,7 @@ object KostellaRepository {
             ioScope.launch(dbWriteDispatcher) {
                 repo.upsertApplication(newApplication.toEntity(syncStatus = SyncStatus.PENDING_CREATE))
                 repo.upsertNotification(newNotif.toEntity(syncStatus = SyncStatus.PENDING_CREATE))
+                triggerBackgroundSync()
             }
         }
         return newApplication
@@ -621,10 +771,56 @@ object KostellaRepository {
                 }
                 createdNotif?.let { repo.upsertNotification(it.toEntity(syncStatus = SyncStatus.PENDING_CREATE)) }
                 repo.upsertApplication(updatedApp.toEntity(syncStatus = SyncStatus.PENDING_UPDATE))
+                repo.assignOccupantToRoom(
+                    kosId = target.kosId,
+                    roomNumber = target.roomNumber,
+                    tenantName = target.fullName
+                )
                 updatedKos?.let {
                     repo.upsertKos(it.toEntity(syncStatus = SyncStatus.PENDING_UPDATE))
-                    repo.replaceRoomUnitsForKos(it.id, it.totalRooms, it.availableRooms)
                 }
+                triggerBackgroundSync()
+            }
+        }
+    }
+
+    fun updateRoomOccupant(roomUnitUuid: String, isOccupied: Boolean, tenantName: String) {
+        val currentRoom = _roomUnits.value.find { it.uuid == roomUnitUuid } ?: return
+        val cleanName = if (isOccupied) tenantName.trim().ifBlank { "Penghuni ${currentRoom.roomNumber}" } else ""
+        val updatedRoom = currentRoom.copy(
+            isOccupied = isOccupied,
+            tenantName = cleanName,
+            updatedAt = System.currentTimeMillis()
+        )
+        _roomUnits.update { list ->
+            list.map { if (it.uuid == roomUnitUuid) updatedRoom else it }
+        }
+
+        val occupiedForKos = _roomUnits.value.count { it.kosId == currentRoom.kosId && it.isOccupied }
+        var updatedKos: Kos? = null
+        _kosList.update { list ->
+            list.map { kos ->
+                if (kos.id == currentRoom.kosId) {
+                    val safeTotal = kos.totalRooms.coerceAtLeast(occupiedForKos).coerceAtLeast(1)
+                    val newAvail = (safeTotal - occupiedForKos).coerceIn(0, safeTotal)
+                    kos.copy(
+                        totalRooms = safeTotal,
+                        availableRooms = newAvail,
+                        category = "${kos.roomType} · $newAvail kamar"
+                    ).also { updatedKos = it }
+                } else {
+                    kos
+                }
+            }
+        }
+
+        localRepository?.let { repo ->
+            ioScope.launch(dbWriteDispatcher) {
+                repo.updateRoomOccupant(roomUnitUuid, isOccupied, cleanName)
+                updatedKos?.let {
+                    repo.upsertKos(it.toEntity(syncStatus = SyncStatus.PENDING_UPDATE))
+                }
+                triggerBackgroundSync()
             }
         }
     }
@@ -657,6 +853,7 @@ object KostellaRepository {
             ioScope.launch(dbWriteDispatcher) {
                 repo.upsertApplication(target.toEntity(syncStatus = SyncStatus.PENDING_UPDATE))
                 repo.upsertNotification(rejectNotif.toEntity(syncStatus = SyncStatus.PENDING_CREATE))
+                triggerBackgroundSync()
             }
         }
     }
@@ -718,6 +915,7 @@ object KostellaRepository {
                 ioScope.launch(dbWriteDispatcher) {
                     repo.upsertKos(newKos.toEntity(syncStatus = SyncStatus.PENDING_CREATE))
                     repo.replaceRoomUnitsForKos(newKos.id, safeTotal, safeAvail)
+                    triggerBackgroundSync()
                 }
             }
         } else {
@@ -753,6 +951,7 @@ object KostellaRepository {
                 ioScope.launch(dbWriteDispatcher) {
                     repo.upsertKos(target.toEntity(syncStatus = SyncStatus.PENDING_UPDATE))
                     repo.replaceRoomUnitsForKos(target.id, safeTotal, safeAvail)
+                    triggerBackgroundSync()
                 }
             }
         }
@@ -763,6 +962,7 @@ object KostellaRepository {
         localRepository?.let { repo ->
             ioScope.launch(dbWriteDispatcher) {
                 repo.softDeleteKos(kosId)
+                triggerBackgroundSync()
             }
         }
     }
@@ -841,17 +1041,22 @@ object KostellaRepository {
             ioScope.launch(dbWriteDispatcher) {
                 repo.upsertInvoice(newInvoice.toEntity(syncStatus = SyncStatus.PENDING_CREATE))
                 repo.upsertNotification(newNotif.toEntity(syncStatus = SyncStatus.PENDING_CREATE))
+                triggerBackgroundSync()
             }
         }
         return newInvoice
     }
 
-    fun markInvoicePaid(invoiceId: String, paymentMethod: String) {
+    fun markInvoicePaid(invoiceId: String, paymentMethod: String, paymentProofUri: String = "") {
         val targetInvoice = _invoices.value.find { it.invoiceId == invoiceId } ?: return
         if (targetInvoice.status == "Lunas") return
 
         val nowTimestamp = DateTimeUtils.formatCurrentTimestamp()
-        val paidInvoice = targetInvoice.copy(status = "Lunas")
+        val resolvedProof = paymentProofUri.ifBlank { targetInvoice.paymentProofUri }
+        val paidInvoice = targetInvoice.copy(
+            status = "Lunas",
+            paymentProofUri = resolvedProof
+        )
         _invoices.update { list ->
             list.map { inv -> if (inv.invoiceId == invoiceId) paidInvoice else inv }
         }
@@ -882,7 +1087,196 @@ object KostellaRepository {
             ioScope.launch(dbWriteDispatcher) {
                 repo.upsertInvoice(paidInvoice.toEntity(syncStatus = SyncStatus.PENDING_UPDATE))
                 repo.upsertNotification(paidNotification.toEntity(syncStatus = SyncStatus.PENDING_CREATE))
+                triggerBackgroundSync()
             }
+        }
+    }
+
+    fun triggerBackgroundSync() {
+        ioScope.launch {
+            syncNow()
+        }
+    }
+
+    private fun refreshPublicCatalogFromRemote() {
+        val repo = localRepository ?: return
+        val remote = remoteDataSource ?: return
+        if (!remote.isAvailable) return
+        ioScope.launch {
+            remote.fetchAllKos().onSuccess { remoteKos ->
+                repo.mergeRemoteKos(remoteKos.map { it.toLocalEntity() })
+            }
+            remote.fetchRoomUnits().onSuccess { remoteUnits ->
+                repo.mergeRemoteRoomUnits(remoteUnits.map { it.toLocalEntity() })
+            }
+        }
+    }
+
+    suspend fun syncNow(): Result<Unit> = syncMutex.withLock {
+        val repo = localRepository ?: return@withLock Result.success(Unit)
+        val remote = remoteDataSource
+        if (remote == null || !remote.isAvailable) {
+            _syncState.update {
+                it.copy(
+                    isSyncing = false,
+                    isSupabaseConfigured = SupabaseConfig.isConfigured,
+                    lastError = null
+                )
+            }
+            return@withLock Result.success(Unit)
+        }
+
+        _syncState.update { it.copy(isSyncing = true, lastError = null) }
+        val userId = remote.currentUserId()
+        var firstError: Throwable? = null
+
+        try {
+            if (userId != null) {
+                authRepository?.ensureProfileRowExists(_userSession.value.role)
+                val isOwnerRole = _userSession.value.role == UserRole.OWNER
+
+                // 1. Push pending Kos changes (Owner only; clear stale tenant-side kos pending flags)
+                repo.getPendingSyncKos().forEach { kosEntity ->
+                    if (!isOwnerRole) {
+                        repo.markKosSynced(kosEntity.id)
+                    } else {
+                        val resolvedImageUrl = if (kosEntity.imageUri.startsWith("/")) {
+                            ImageRepository.uploadLocalFileToSupabase(
+                                localPath = kosEntity.imageUri,
+                                folder = "kos",
+                                fileKey = "kos_${kosEntity.id}"
+                            )?.also { uploadedUrl ->
+                                repo.upsertKos(kosEntity.copy(imageUri = uploadedUrl))
+                            } ?: kosEntity.imageUri
+                        } else {
+                            kosEntity.imageUri
+                        }
+
+                        val pushResult = if (kosEntity.isDeleted) {
+                            remote.softDeleteKos(kosEntity.id, kosEntity.updatedAt)
+                        } else {
+                            remote.upsertKos(kosEntity.copy(imageUri = resolvedImageUrl).toRemoteDto(ownerId = userId))
+                        }
+                        pushResult.onSuccess {
+                            repo.markKosSynced(kosEntity.id)
+                        }.onFailure { if (firstError == null) firstError = it }
+                    }
+                }
+
+                // 2. Push pending RoomUnits
+                val pendingUnits = repo.getPendingSyncRoomUnits()
+                if (pendingUnits.isNotEmpty()) {
+                    remote.upsertRoomUnits(pendingUnits.map { it.toRemoteDto() })
+                        .onSuccess {
+                            pendingUnits.forEach { repo.markRoomUnitSynced(it.uuid) }
+                        }
+                        .onFailure { if (firstError == null) firstError = it }
+                }
+
+                // 3. Push pending RentalApplications (upload local KTP if present)
+                val tenantUserIdForWrite = if (_userSession.value.role == UserRole.TENANT) userId else null
+                repo.getPendingSyncApplications().forEach { appEntity ->
+                    val resolvedKtp = if (appEntity.ktpImageUri.startsWith("/")) {
+                        ImageRepository.uploadLocalFileToSupabase(
+                            localPath = appEntity.ktpImageUri,
+                            folder = "ktp",
+                            fileKey = appEntity.id
+                        )?.also { uploadedUrl ->
+                            repo.upsertApplication(appEntity.copy(ktpImageUri = uploadedUrl))
+                        } ?: appEntity.ktpImageUri
+                    } else {
+                        appEntity.ktpImageUri
+                    }
+                    remote.upsertApplication(
+                        appEntity.copy(ktpImageUri = resolvedKtp).toRemoteDto(tenantUserId = tenantUserIdForWrite)
+                    )
+                        .onSuccess { repo.markApplicationSynced(appEntity.id) }
+                        .onFailure { if (firstError == null) firstError = it }
+                }
+
+                // 4. Push pending Invoices (upload local payment proof if present)
+                repo.getPendingSyncInvoices().forEach { invEntity ->
+                    val resolvedProof = if (invEntity.paymentProofUri.startsWith("/")) {
+                        ImageRepository.uploadLocalFileToSupabase(
+                            localPath = invEntity.paymentProofUri,
+                            folder = "payments",
+                            fileKey = invEntity.invoiceId
+                        )?.also { uploadedUrl ->
+                            repo.upsertInvoice(invEntity.copy(paymentProofUri = uploadedUrl))
+                        } ?: invEntity.paymentProofUri
+                    } else {
+                        invEntity.paymentProofUri
+                    }
+                    remote.upsertInvoice(
+                        invEntity.copy(paymentProofUri = resolvedProof).toRemoteDto(tenantUserId = tenantUserIdForWrite)
+                    )
+                        .onSuccess { repo.markInvoiceSynced(invEntity.invoiceId) }
+                        .onFailure { if (firstError == null) firstError = it }
+                }
+
+                // 5. Push pending Notifications
+                repo.getPendingSyncNotifications().forEach { notifEntity ->
+                    remote.upsertNotification(notifEntity.toRemoteDto())
+                        .onSuccess { repo.markNotificationSynced(notifEntity.id) }
+                        .onFailure { if (firstError == null) firstError = it }
+                }
+            } else if (_userSession.value.isLoggedIn) {
+                firstError = IllegalStateException("Sesi login server belum aktif. Silakan keluar lalu masuk ulang dengan email & kata sandi.")
+            }
+
+            // 6. Pull remote updates (last-write-wins merge into Room SSOT)
+            remote.fetchAllKos()
+                .onSuccess { list -> repo.mergeRemoteKos(list.map { it.toLocalEntity() }) }
+                .onFailure { if (firstError == null) firstError = it }
+
+            remote.fetchRoomUnits()
+                .onSuccess { list -> repo.mergeRemoteRoomUnits(list.map { it.toLocalEntity() }) }
+                .onFailure { if (firstError == null) firstError = it }
+
+            if (userId != null) {
+                remote.fetchApplications()
+                    .onSuccess { list -> repo.mergeRemoteApplications(list.map { it.toLocalEntity() }) }
+                    .onFailure { if (firstError == null) firstError = it }
+
+                remote.fetchInvoices()
+                    .onSuccess { list -> repo.mergeRemoteInvoices(list.map { it.toLocalEntity() }) }
+                    .onFailure { if (firstError == null) firstError = it }
+
+                remote.fetchNotifications()
+                    .onSuccess { list -> repo.mergeRemoteNotifications(list.map { it.toLocalEntity() }) }
+                    .onFailure { if (firstError == null) firstError = it }
+            }
+
+            val now = System.currentTimeMillis()
+            if (firstError == null) {
+                sessionPreferences?.updateLastSyncTimestamp(now)
+                _syncState.update {
+                    it.copy(
+                        isSyncing = false,
+                        isSupabaseConfigured = true,
+                        lastSyncedAtLabel = DateTimeUtils.formatCurrentTimestamp(),
+                        lastError = null
+                    )
+                }
+                Result.success(Unit)
+            } else {
+                _syncState.update {
+                    it.copy(
+                        isSyncing = false,
+                        isSupabaseConfigured = true,
+                        lastError = firstError?.toUserFriendlyMessage()
+                    )
+                }
+                Result.failure(firstError!!)
+            }
+        } catch (t: Throwable) {
+            _syncState.update {
+                it.copy(
+                    isSyncing = false,
+                    lastError = t.toUserFriendlyMessage()
+                )
+            }
+            Result.failure(t)
         }
     }
 }

@@ -23,6 +23,7 @@ data class RentalApplicationEntity(
     val status: String,
     val invoiceId: String,
     val submittedAt: String,
+    val ktpImageUri: String = "",
     val syncStatus: String = SyncStatus.SYNCED,
     val updatedAt: Long = System.currentTimeMillis(),
     val isDeleted: Boolean = false

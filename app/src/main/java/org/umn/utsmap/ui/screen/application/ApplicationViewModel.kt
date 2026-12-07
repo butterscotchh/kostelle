@@ -40,6 +40,9 @@ class ApplicationViewModel(savedStateHandle: SavedStateHandle) : ViewModel() {
     var notes by mutableStateOf("")
         private set
 
+    var ktpImageUri by mutableStateOf("")
+        private set
+
     val durationMonths: Int
         get() = parseDurationMonths(rentalDuration)
 
@@ -73,6 +76,7 @@ class ApplicationViewModel(savedStateHandle: SavedStateHandle) : ViewModel() {
     }
 
     fun updateNotes(value: String) { notes = value }
+    fun updateKtpImageUri(value: String) { ktpImageUri = value }
 
     fun submitApplication(): RentalApplication {
         val form = ApplicationForm(
@@ -82,7 +86,8 @@ class ApplicationViewModel(savedStateHandle: SavedStateHandle) : ViewModel() {
             rentalDuration = rentalDuration.trim(),
             startDate = startDate.trim(),
             startDateIso = startDateIso,
-            notes = notes.trim()
+            notes = notes.trim(),
+            ktpImageUri = ktpImageUri
         )
         return KostellaRepository.submitApplication(selectedKos.id, form)
     }

@@ -1,6 +1,9 @@
 package org.umn.utsmap.navigation
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -121,6 +124,20 @@ fun NavGraph(
         startDestination = ScreenRoutes.Landing.route
     ) {
         composable(route = ScreenRoutes.Landing.route) {
+            val session by KostellaRepository.userSession.collectAsState()
+            LaunchedEffect(session.isLoggedIn, session.role) {
+                if (session.isLoggedIn) {
+                    val dest = if (session.role == UserRole.OWNER) {
+                        ScreenRoutes.OwnerDashboard.route
+                    } else {
+                        ScreenRoutes.Search.route
+                    }
+                    navController.navigate(dest) {
+                        popUpTo(ScreenRoutes.Landing.route) { inclusive = true }
+                        launchSingleTop = true
+                    }
+                }
+            }
             LandingScreen(
                 onTenantClick = {
                     navController.navigate(ScreenRoutes.Search.route) {
@@ -129,7 +146,8 @@ fun NavGraph(
                 },
                 onOwnerClick = {
                     navController.navigate(ScreenRoutes.Register.createRoute("OWNER"))
-                }
+                },
+                onLoginClick = openTenantLogin
             )
         }
 

@@ -68,6 +68,16 @@ import org.umn.utsmap.data.dummy.formatRupiah
 import org.umn.utsmap.ui.components.KosPhoto
 import org.umn.utsmap.ui.theme.EarthyBrown
 import org.umn.utsmap.ui.theme.OutlineBorder
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import org.umn.utsmap.R
+import org.umn.utsmap.data.remote.ImageRepository
+import org.umn.utsmap.ui.components.KosImagePreview
 import org.umn.utsmap.util.DateTimeUtils
 
 private val RENTAL_DURATIONS = listOf("1 Bulan", "3 Bulan", "6 Bulan", "12 Bulan")
@@ -80,8 +90,30 @@ fun ApplicationScreen(
     onSubmitSuccess: () -> Unit
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     val selectedKos = viewModel.selectedKos
     var showDatePicker by remember { mutableStateOf(false) }
+
+    val ktpPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            coroutineScope.launch {
+                val uploaded = ImageRepository.saveAndUploadImage(
+                    context = context,
+                    sourceUri = uri,
+                    folder = "ktp",
+                    prefix = "ktp"
+                )
+                if (uploaded != null) {
+                    viewModel.updateKtpImageUri(uploaded.displayPathOrUrl)
+                    Toast.makeText(context, "Foto KTP siap dilampirkan", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "Gagal memproses foto KTP", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -306,6 +338,64 @@ fun ApplicationScreen(
                     shape = RoundedCornerShape(12.dp),
                     minLines = 3
                 )
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Foto Identitas / KTP (Opsional)",
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp
+                    )
+                    if (viewModel.ktpImageUri.isNotBlank()) {
+                        KosImagePreview(
+                            imageUri = viewModel.ktpImageUri,
+                            fallbackResId = R.drawable.kos1,
+                            contentDescription = "Preview Foto KTP",
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(130.dp)
+                                .clip(RoundedCornerShape(12.dp)),
+                            contentScale = ContentScale.Crop
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                ktpPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("btn_upload_ktp"),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, EarthyBrown)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Badge,
+                                contentDescription = null,
+                                tint = EarthyBrown,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (viewModel.ktpImageUri.isBlank()) "Lampirkan Foto KTP" else "Ganti Foto KTP",
+                                color = EarthyBrown,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp
+                            )
+                        }
+                        if (viewModel.ktpImageUri.isNotBlank()) {
+                            TextButton(onClick = { viewModel.updateKtpImageUri("") }) {
+                                Text("Hapus", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
             }
 
             Surface(

@@ -15,5 +15,6 @@ data class RentalApplication(
     val notes: String,
     val status: String,
     val invoiceId: String,
-    val submittedAt: String
+    val submittedAt: String,
+    val ktpImageUri: String = ""
 )

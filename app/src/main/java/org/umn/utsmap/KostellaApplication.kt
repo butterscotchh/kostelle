@@ -11,6 +11,6 @@ class KostellaApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
-        KostellaRepository.attachLocalRepository(container.localRepository)
+        KostellaRepository.attachContainer(container)
     }
 }

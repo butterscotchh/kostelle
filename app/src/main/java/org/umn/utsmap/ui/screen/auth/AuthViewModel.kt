@@ -2,10 +2,14 @@ package org.umn.utsmap.ui.screen.auth
 
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import org.umn.utsmap.data.remote.AuthOutcome
+import org.umn.utsmap.data.remote.SupabaseConfig
 import org.umn.utsmap.data.repository.KostellaRepository
 import org.umn.utsmap.data.repository.UserRole
 
@@ -15,7 +19,16 @@ class AuthViewModel(savedStateHandle: SavedStateHandle) : ViewModel() {
         else -> UserRole.TENANT
     }
 
-    private val _uiState = MutableStateFlow(AuthUiState(role = fixedRole))
+    private val _uiState = MutableStateFlow(
+        AuthUiState(
+            role = fixedRole,
+            infoMessage = if (!SupabaseConfig.isConfigured) {
+                "Konfigurasi Supabase belum diisi di Secrets AI Studio (SUPABASE_URL & SUPABASE_ANON_KEY)."
+            } else {
+                null
+            }
+        )
+    )
     val uiState: StateFlow<AuthUiState> = _uiState.asStateFlow()
 
     fun updateEmail(email: String) {
@@ -24,6 +37,12 @@ class AuthViewModel(savedStateHandle: SavedStateHandle) : ViewModel() {
 
     fun updateFullName(fullName: String) {
         _uiState.update { it.copy(fullName = fullName, errorMessage = null) }
+    }
+
+    fun updateRole(role: UserRole) {
+        if (role == UserRole.NONE || _uiState.value.role == role) return
+        KostellaRepository.setRole(role)
+        _uiState.update { it.copy(role = role, errorMessage = null) }
     }
 
     fun clearMessages() {
@@ -40,17 +59,31 @@ class AuthViewModel(savedStateHandle: SavedStateHandle) : ViewModel() {
             return
         }
 
-        _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-        val roleError = KostellaRepository.signInWithRole(
-            email = current.email,
-            role = current.role
-        )
-        if (roleError != null) {
-            _uiState.update { it.copy(isLoading = false, errorMessage = roleError) }
-            return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null, infoMessage = null) }
+            when (
+                val outcome = KostellaRepository.signInWithRole(
+                    email = current.email,
+                    password = password,
+                    role = current.role
+                )
+            ) {
+                is AuthOutcome.Success -> {
+                    _uiState.update { it.copy(isLoading = false) }
+                    onSuccess(outcome.account.role)
+                }
+                is AuthOutcome.RequiresEmailConfirmation -> {
+                    _uiState.update {
+                        it.copy(isLoading = false, infoMessage = outcome.message)
+                    }
+                }
+                is AuthOutcome.Error -> {
+                    _uiState.update {
+                        it.copy(isLoading = false, errorMessage = outcome.message)
+                    }
+                }
+            }
         }
-        _uiState.update { it.copy(isLoading = false) }
-        onSuccess(current.role)
     }
 
     fun register(password: String, confirmPassword: String, onSuccess: (UserRole) -> Unit) {
@@ -65,17 +98,31 @@ class AuthViewModel(savedStateHandle: SavedStateHandle) : ViewModel() {
             return
         }
 
-        _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-        val roleError = KostellaRepository.registerWithRole(
-            email = current.email,
-            fullName = current.fullName,
-            role = current.role
-        )
-        if (roleError != null) {
-            _uiState.update { it.copy(isLoading = false, errorMessage = roleError) }
-            return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null, infoMessage = null) }
+            when (
+                val outcome = KostellaRepository.registerWithRole(
+                    email = current.email,
+                    password = password,
+                    fullName = current.fullName,
+                    role = current.role
+                )
+            ) {
+                is AuthOutcome.Success -> {
+                    _uiState.update { it.copy(isLoading = false) }
+                    onSuccess(outcome.account.role)
+                }
+                is AuthOutcome.RequiresEmailConfirmation -> {
+                    _uiState.update {
+                        it.copy(isLoading = false, infoMessage = outcome.message)
+                    }
+                }
+                is AuthOutcome.Error -> {
+                    _uiState.update {
+                        it.copy(isLoading = false, errorMessage = outcome.message)
+                    }
+                }
+            }
         }
-        _uiState.update { it.copy(isLoading = false) }
-        onSuccess(current.role)
     }
 }

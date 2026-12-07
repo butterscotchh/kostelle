@@ -44,11 +44,13 @@ object ImageStorageHelper {
     fun resolveImageModel(pathOrUri: String): Any? {
         val trimmed = pathOrUri.trim()
         if (trimmed.isEmpty()) return null
-        return if (trimmed.startsWith("/")) {
-            val file = File(trimmed)
-            if (file.exists()) file else null
-        } else {
-            Uri.parse(trimmed)
+        return when {
+            trimmed.startsWith("http://") || trimmed.startsWith("https://") -> trimmed
+            trimmed.startsWith("/") -> {
+                val file = File(trimmed)
+                if (file.exists()) file else null
+            }
+            else -> Uri.parse(trimmed)
         }
     }
 

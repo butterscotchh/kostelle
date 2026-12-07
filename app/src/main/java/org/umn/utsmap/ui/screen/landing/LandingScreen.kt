@@ -5,6 +5,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,6 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,7 +47,8 @@ import org.umn.utsmap.ui.theme.MutedGreen
 fun LandingScreen(
     viewModel: LandingViewModel = viewModel(),
     onTenantClick: () -> Unit,
-    onOwnerClick: () -> Unit
+    onOwnerClick: () -> Unit,
+    onLoginClick: () -> Unit
 ) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -152,6 +155,31 @@ fun LandingScreen(
                             fontWeight = FontWeight.Bold,
                             color = EarthyBrown
                         )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Sudah punya akun?",
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        TextButton(
+                            onClick = onLoginClick,
+                            modifier = Modifier.testTag("btn_landing_login")
+                        ) {
+                            Text(
+                                text = "Masuk di sini",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = EarthyBrown
+                            )
+                        }
                     }
                 }
             }

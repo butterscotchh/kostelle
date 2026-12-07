@@ -8,7 +8,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import org.umn.utsmap.data.model.Invoice
 import org.umn.utsmap.data.repository.KostellaRepository
 
 class PaymentViewModel(savedStateHandle: SavedStateHandle) : ViewModel() {
@@ -23,11 +22,18 @@ class PaymentViewModel(savedStateHandle: SavedStateHandle) : ViewModel() {
     var paymentStatus by mutableStateOf(invoice.status)
         private set
 
+    var paymentProofUri by mutableStateOf(invoice.paymentProofUri)
+        private set
+
     var isLoading by mutableStateOf(false)
         private set
 
     fun selectTab(index: Int) {
         selectedTab = index
+    }
+
+    fun updatePaymentProofUri(uriOrPath: String) {
+        paymentProofUri = uriOrPath
     }
 
     fun payNow(onSuccess: () -> Unit = {}) {
@@ -36,8 +42,12 @@ class PaymentViewModel(savedStateHandle: SavedStateHandle) : ViewModel() {
         viewModelScope.launch {
             isLoading = true
             paymentStatus = "Menunggu Verifikasi"
-            delay(1200)
-            KostellaRepository.markInvoicePaid(invoice.invoiceId, method)
+            delay(800)
+            KostellaRepository.markInvoicePaid(
+                invoiceId = invoice.invoiceId,
+                paymentMethod = method,
+                paymentProofUri = paymentProofUri
+            )
             invoice = KostellaRepository.getInvoiceById(invoice.invoiceId)
             paymentStatus = invoice.status
             isLoading = false

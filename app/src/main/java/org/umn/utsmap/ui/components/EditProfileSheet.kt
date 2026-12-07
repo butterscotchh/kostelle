@@ -95,9 +95,14 @@ fun EditProfileBottomSheet(
     ) { uri ->
         if (uri != null) {
             coroutineScope.launch {
-                val savedPath = ImageStorageHelper.copyUriToInternalStorage(context, uri, "pfp")
-                if (savedPath != null) {
-                    profileImageUri = savedPath
+                val uploaded = org.umn.utsmap.data.remote.ImageRepository.saveAndUploadImage(
+                    context = context,
+                    sourceUri = uri,
+                    folder = "avatars",
+                    prefix = "pfp"
+                )
+                if (uploaded != null) {
+                    profileImageUri = uploaded.displayPathOrUrl
                 } else {
                     Toast.makeText(context, "Gagal memproses foto profil", Toast.LENGTH_SHORT).show()
                 }
