@@ -1,6 +1,7 @@
 package org.umn.utsmap.ui.screen.notification
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -11,8 +12,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
@@ -41,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -49,6 +53,7 @@ import org.umn.utsmap.data.dummy.formatRupiah
 import org.umn.utsmap.data.model.Invoice
 import org.umn.utsmap.ui.components.GuestGateCard
 import org.umn.utsmap.ui.components.KostellaBottomBar
+import org.umn.utsmap.ui.components.KostellaPullToRefreshBox
 import org.umn.utsmap.ui.components.NotificationCard
 import org.umn.utsmap.ui.components.NotificationPermissionPromptCard
 import org.umn.utsmap.ui.components.SyncProgressStrip
@@ -78,6 +83,7 @@ fun NotificationScreen(
     val activeBill by viewModel.activeUnpaidInvoice.collectAsStateWithLifecycle()
     val monthlyInvoices by viewModel.filteredInvoices.collectAsStateWithLifecycle()
     val allInvoicesCount by viewModel.totalInvoiceCount.collectAsStateWithLifecycle()
+    val paidInvoicesCount by viewModel.paidInvoiceCount.collectAsStateWithLifecycle()
     val unpaidInvoicesCount by viewModel.unpaidInvoiceCount.collectAsStateWithLifecycle()
     val notifications by viewModel.myNotifications.collectAsStateWithLifecycle()
     val syncState by viewModel.syncState.collectAsStateWithLifecycle()
@@ -102,8 +108,7 @@ fun NotificationScreen(
                         isSyncing = syncState.isSyncing,
                         isSupabaseConfigured = syncState.isSupabaseConfigured,
                         pendingSyncCount = pendingSyncCount,
-                        workState = syncState.workState,
-                        onClick = { viewModel.requestManualSync() }
+                        workState = syncState.workState
                     )
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
@@ -138,13 +143,22 @@ fun NotificationScreen(
                     isSyncing = syncState.isSyncing,
                     workState = syncState.workState
                 )
-                LazyColumn(
+                KostellaPullToRefreshBox(
+                    isSyncing = syncState.isSyncing,
+                    onRefresh = { viewModel.requestManualSync() },
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 20.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    contentPadding = PaddingValues(vertical = 12.dp)
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.TopCenter
                 ) {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .widthIn(max = 600.dp)
+                            .padding(horizontal = 20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        contentPadding = PaddingValues(vertical = 12.dp)
+                    ) {
                     item {
                         NotificationPermissionPromptCard()
                     }
@@ -202,6 +216,7 @@ fun NotificationScreen(
                                     fontSize = 12.sp,
                                     color = Color.White.copy(alpha = 0.88f)
                                 )
+                                val isAwaitingVerify = bill.status == "Menunggu Verifikasi"
                                 Button(
                                     onClick = { onPayInvoiceClick(bill.invoiceId) },
                                     colors = ButtonDefaults.buttonColors(
@@ -213,7 +228,10 @@ fun NotificationScreen(
                                         .fillMaxWidth()
                                         .testTag("btn_pay_active_bill")
                                 ) {
-                                    Text("Bayar Tagihan Ini", fontWeight = FontWeight.Bold)
+                                    Text(
+                                        text = if (isAwaitingVerify) "Menunggu Verifikasi Pemilik" else "Bayar Tagihan Ini",
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 }
                             }
                         }
@@ -280,17 +298,22 @@ fun NotificationScreen(
                 }
 
                 item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         TENANT_BILL_FILTERS.forEach { filter ->
                             val label = when (filter) {
                                 "Belum dibayar" -> "Belum dibayar ($unpaidInvoicesCount)"
-                                "Lunas" -> "Lunas (${allInvoicesCount - unpaidInvoicesCount})"
+                                "Lunas" -> "Lunas ($paidInvoicesCount)"
                                 else -> "Semua ($allInvoicesCount)"
                             }
                             FilterChip(
                                 selected = selectedFilter == filter,
                                 onClick = { viewModel.setFilter(filter) },
-                                label = { Text(label) },
+                                label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = EarthyBrown,
                                     selectedLabelColor = Color.White
@@ -372,7 +395,8 @@ fun NotificationScreen(
                         )
                     }
                 }
-            }
+                }
+                }
             }
         }
     }
@@ -384,6 +408,9 @@ private fun TenantMonthlyInvoiceCard(
     onPayClick: () -> Unit
 ) {
     val isPaid = invoice.status == "Lunas"
+    val isWaitingVerification = invoice.status == "Menunggu Verifikasi"
+    val isCancelled = invoice.status == "Dibatalkan"
+
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
@@ -406,14 +433,24 @@ private fun TenantMonthlyInvoiceCard(
                 }
                 Surface(
                     shape = RoundedCornerShape(6.dp),
-                    color = if (isPaid) MutedGreen.copy(alpha = 0.16f) else WarmOchre.copy(alpha = 0.16f)
+                    color = when {
+                        isPaid -> MutedGreen.copy(alpha = 0.16f)
+                        isCancelled -> TerracottaError.copy(alpha = 0.14f)
+                        isWaitingVerification -> EarthyBrown.copy(alpha = 0.14f)
+                        else -> WarmOchre.copy(alpha = 0.16f)
+                    }
                 ) {
                     Text(
                         text = invoice.status,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (isPaid) MutedGreenDark else WarmOchreDark
+                        color = when {
+                            isPaid -> MutedGreenDark
+                            isCancelled -> TerracottaError
+                            isWaitingVerification -> EarthyBrown
+                            else -> WarmOchreDark
+                        }
                     )
                 }
             }
@@ -435,22 +472,36 @@ private fun TenantMonthlyInvoiceCard(
                     text = formatRupiah(invoice.totalAmount),
                     fontWeight = FontWeight.ExtraBold,
                     fontSize = 15.sp,
-                    color = if (isPaid) MutedGreenDark else EarthyBrown
+                    color = when {
+                        isPaid -> MutedGreenDark
+                        isCancelled -> TerracottaError
+                        else -> EarthyBrown
+                    }
                 )
-                Button(
-                    onClick = onPayClick,
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isPaid) MutedGreen else EarthyBrown
-                    ),
-                    modifier = Modifier.testTag("btn_tenant_pay_${invoice.invoiceId}")
-                ) {
-                    Text(
-                        text = if (isPaid) "Bukti Lunas" else "Bayar",
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp
-                    )
+                if (!isCancelled) {
+                    Button(
+                        onClick = onPayClick,
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = when {
+                                isPaid -> MutedGreen
+                                isWaitingVerification -> WarmOchreDark
+                                else -> EarthyBrown
+                            }
+                        ),
+                        modifier = Modifier.testTag("btn_tenant_pay_${invoice.invoiceId}")
+                    ) {
+                        Text(
+                            text = when {
+                                isPaid -> "Bukti Lunas"
+                                isWaitingVerification -> "Status Bayar"
+                                else -> "Bayar"
+                            },
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
+                    }
                 }
             }
         }

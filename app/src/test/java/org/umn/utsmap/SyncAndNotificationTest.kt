@@ -229,6 +229,7 @@ private class FakeKosDao : KosDao {
     }
 
     override fun getAllKos(): Flow<List<KosEntity>> = flow
+    override suspend fun getAllKosOnce(): List<KosEntity> = flow.value
     override suspend fun getKosCount(): Int = store.size
     override suspend fun getMaxKosId(): Int = store.keys.maxOrNull() ?: 0
     override suspend fun getKosById(id: Int): KosEntity? = store[id]

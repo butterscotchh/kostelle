@@ -7,6 +7,8 @@ data class AuthUiState(
     val fullName: String = "",
     val role: UserRole = UserRole.TENANT,
     val isLoading: Boolean = false,
+    val isResettingPassword: Boolean = false,
+    val resetPasswordError: String? = null,
     val errorMessage: String? = null,
     val infoMessage: String? = null
 )

@@ -70,7 +70,9 @@ class AccountViewModel : ViewModel() {
                 it.email.equals(session.email.trim(), ignoreCase = true)
             },
             unpaidInvoiceCount = if (isGuest) 0 else invoices.count {
-                it.tenantEmail.equals(session.email.trim(), ignoreCase = true) && it.status != "Lunas"
+                it.tenantEmail.equals(session.email.trim(), ignoreCase = true) &&
+                    it.status != "Lunas" &&
+                    it.status != "Dibatalkan"
             }
         )
     }.stateIn(

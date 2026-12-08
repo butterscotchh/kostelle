@@ -12,16 +12,19 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apartment
+import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Bed
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MeetingRoom
 import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -40,22 +43,31 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import org.umn.utsmap.R
 import org.umn.utsmap.data.dummy.formatRupiah
 import org.umn.utsmap.data.model.RentalApplication
+import org.umn.utsmap.data.repository.isPendingApplicationStatus
+import org.umn.utsmap.ui.components.KosImagePreview
+import org.umn.utsmap.ui.components.KostellaPullToRefreshBox
+import org.umn.utsmap.ui.components.MessageBanner
 import org.umn.utsmap.ui.components.OwnerBottomBar
 import org.umn.utsmap.ui.components.SyncProgressStrip
 import org.umn.utsmap.ui.components.SyncStatusPill
+import org.umn.utsmap.util.ImageStorageHelper
 import org.umn.utsmap.ui.theme.EarthyBrown
 import org.umn.utsmap.ui.theme.MutedGreen
 import org.umn.utsmap.ui.theme.MutedGreenDark
@@ -73,6 +85,7 @@ fun OwnerDashboardScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val syncState by viewModel.syncState.collectAsStateWithLifecycle()
     val pendingSyncCount by viewModel.pendingSyncCount.collectAsStateWithLifecycle()
+    val actionError by viewModel.actionError.collectAsStateWithLifecycle()
 
     Scaffold(
         topBar = {
@@ -83,7 +96,9 @@ fun OwnerDashboardScreen(
                         Text(
                             text = "Halo, ${state.ownerName} · ${state.totalProperties} properti kos",
                             fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 },
@@ -93,8 +108,7 @@ fun OwnerDashboardScreen(
                         isSyncing = syncState.isSyncing,
                         isSupabaseConfigured = syncState.isSupabaseConfigured,
                         pendingSyncCount = pendingSyncCount,
-                        workState = syncState.workState,
-                        onClick = { viewModel.requestManualSync() }
+                        workState = syncState.workState
                     )
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
@@ -114,13 +128,29 @@ fun OwnerDashboardScreen(
                 isSyncing = syncState.isSyncing,
                 workState = syncState.workState
             )
-            LazyColumn(
+            actionError?.let { errorMsg ->
+                MessageBanner(
+                    message = errorMsg,
+                    isError = true,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                )
+            }
+            KostellaPullToRefreshBox(
+                isSyncing = syncState.isSyncing,
+                onRefresh = { viewModel.requestManualSync() },
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-                contentPadding = PaddingValues(vertical = 16.dp)
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.TopCenter
             ) {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .widthIn(max = 600.dp)
+                        .padding(horizontal = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    contentPadding = PaddingValues(vertical = 16.dp)
+                ) {
             item {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -263,7 +293,7 @@ fun OwnerDashboardScreen(
             }
 
             item {
-                val pendingCount = state.incomingApplications.count { it.status == "Menunggu ACC" }
+                val pendingCount = state.incomingApplications.count { isPendingApplicationStatus(it.status) }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -272,7 +302,8 @@ fun OwnerDashboardScreen(
                     Text(
                         text = "Pengajuan Sewa Masuk (${state.incomingApplications.size})",
                         fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp
+                        fontSize = 16.sp,
+                        modifier = Modifier.weight(1f)
                     )
                     if (pendingCount > 0) {
                         Surface(
@@ -280,7 +311,7 @@ fun OwnerDashboardScreen(
                             color = WarmOchre.copy(alpha = 0.16f)
                         ) {
                             Text(
-                                text = "$pendingCount menunggu konfirmasi",
+                                text = "$pendingCount pending",
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -316,9 +347,10 @@ fun OwnerDashboardScreen(
                     )
                 }
             }
-        }
+            }
         }
     }
+}
 }
 
 @Composable
@@ -354,14 +386,16 @@ private fun OwnerApplicationCard(
     onApprove: () -> Unit,
     onReject: () -> Unit
 ) {
-    val statusBg = when (app.status) {
-        "Disetujui" -> MutedGreen.copy(alpha = 0.16f)
-        "Ditolak" -> TerracottaError.copy(alpha = 0.14f)
+    val isPending = isPendingApplicationStatus(app.status)
+    val displayStatus = if (isPending) "Pending" else app.status
+    val statusBg = when {
+        app.status == "Disetujui" -> MutedGreen.copy(alpha = 0.16f)
+        app.status == "Ditolak" || app.status == "Dibatalkan" -> TerracottaError.copy(alpha = 0.14f)
         else -> WarmOchre.copy(alpha = 0.16f)
     }
-    val statusTextColor = when (app.status) {
-        "Disetujui" -> MutedGreenDark
-        "Ditolak" -> TerracottaError
+    val statusTextColor = when {
+        app.status == "Disetujui" -> MutedGreenDark
+        app.status == "Ditolak" || app.status == "Dibatalkan" -> TerracottaError
         else -> WarmOchreDark
     }
 
@@ -393,7 +427,7 @@ private fun OwnerApplicationCard(
                     color = statusBg
                 ) {
                     Text(
-                        text = app.status,
+                        text = displayStatus,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
@@ -414,8 +448,69 @@ private fun OwnerApplicationCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+            if (app.ktpImageUri.isNotBlank()) {
+                if (ImageStorageHelper.isPdfFile(app.ktpImageUri)) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = EarthyBrown.copy(alpha = 0.08f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PictureAsPdf,
+                                contentDescription = "Lampiran KTP PDF",
+                                tint = EarthyBrown,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "KTP terlampir (${ImageStorageHelper.extractFileName(app.ktpImageUri)})",
+                                fontSize = 11.sp,
+                                color = EarthyBrown,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                } else {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        KosImagePreview(
+                            imageUri = app.ktpImageUri,
+                            fallbackResId = R.drawable.kos1,
+                            contentDescription = "Lampiran KTP ${app.fullName}",
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(8.dp)),
+                            contentScale = ContentScale.Crop
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Badge,
+                                contentDescription = null,
+                                tint = EarthyBrown,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "Foto KTP terlampir",
+                                fontSize = 11.sp,
+                                color = EarthyBrown,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+            }
 
-            if (app.status == "Menunggu ACC") {
+            if (isPending) {
                 HorizontalDivider(color = OutlineBorder)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -437,7 +532,7 @@ private fun OwnerApplicationCard(
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.size(4.dp))
-                        Text("Tolak", color = TerracottaError, fontWeight = FontWeight.Bold)
+                        Text("Tolak", color = TerracottaError, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Button(
                         onClick = onApprove,
@@ -455,7 +550,7 @@ private fun OwnerApplicationCard(
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.size(4.dp))
-                        Text("ACC & Tagih", color = Color.White, fontWeight = FontWeight.Bold)
+                        Text("ACC & Tagih", color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }

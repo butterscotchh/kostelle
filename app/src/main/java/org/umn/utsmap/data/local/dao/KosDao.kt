@@ -14,6 +14,9 @@ interface KosDao {
     @Query("SELECT * FROM kos WHERE isDeleted = 0 ORDER BY id DESC")
     fun getAllKos(): Flow<List<KosEntity>>
 
+    @Query("SELECT * FROM kos WHERE isDeleted = 0 ORDER BY id DESC")
+    suspend fun getAllKosOnce(): List<KosEntity>
+
     @Query("SELECT COUNT(*) FROM kos")
     suspend fun getKosCount(): Int
 

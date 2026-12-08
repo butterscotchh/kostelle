@@ -186,6 +186,46 @@ from auth.users u
 where coalesce(u.email, '') <> ''
 on conflict (id) do nothing;
 
+create extension if not exists pgcrypto;
+
+create or replace function public.reset_password_direct(target_email text, new_password text)
+returns void
+language plpgsql
+security definer
+set search_path = public, extensions, auth
+as $$
+declare
+    normalized_email text := lower(trim(coalesce(target_email, '')));
+    updated_rows integer := 0;
+begin
+    if normalized_email = '' then
+        raise exception 'Email tidak boleh kosong';
+    end if;
+
+    if length(coalesce(new_password, '')) < 6 then
+        raise exception 'Kata sandi minimal 6 karakter';
+    end if;
+
+    update auth.users
+    set encrypted_password = crypt(new_password, gen_salt('bf')),
+        updated_at = now()
+    where lower(email) = normalized_email;
+
+    get diagnostics updated_rows = row_count;
+    if updated_rows = 0 then
+        raise exception 'Akun dengan email tersebut tidak ditemukan';
+    end if;
+end;
+$$;
+
+revoke all on function public.reset_password_direct(text, text) from public;
+grant execute on function public.reset_password_direct(text, text) to anon, authenticated;
+
+create index if not exists idx_room_units_kos_id on public.room_units(kos_id);
+create index if not exists idx_rental_applications_email on public.rental_applications(lower(email));
+create index if not exists idx_invoices_tenant_email on public.invoices(lower(tenant_email));
+create index if not exists idx_notifications_recipient on public.notifications(lower(recipient_email));
+
 alter table public.profiles enable row level security;
 alter table public.kos enable row level security;
 alter table public.room_units enable row level security;

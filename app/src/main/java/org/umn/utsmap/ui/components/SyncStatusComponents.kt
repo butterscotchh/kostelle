@@ -16,10 +16,10 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -36,14 +36,19 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,6 +66,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.work.WorkInfo
+import kotlinx.coroutines.delay
 import org.umn.utsmap.notification.KostellaNotificationHelper
 import org.umn.utsmap.ui.theme.EarthyBrown
 import org.umn.utsmap.ui.theme.MutedGreen
@@ -101,7 +107,6 @@ fun SyncStatusPill(
     isSupabaseConfigured: Boolean,
     pendingSyncCount: Int,
     workState: WorkInfo.State? = null,
-    onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val mode = resolveSyncBadgeMode(
@@ -156,7 +161,12 @@ fun SyncStatusPill(
         )
     }
 
-    val iconBadge: @Composable () -> Unit = {
+    Box(
+        modifier = modifier
+            .padding(end = 6.dp)
+            .testTag("sync_status_pill"),
+        contentAlignment = Alignment.Center
+    ) {
         Surface(
             shape = CircleShape,
             color = containerColor,
@@ -172,26 +182,55 @@ fun SyncStatusPill(
             }
         }
     }
+}
 
-    if (onClick != null) {
-        Box(
-            modifier = modifier
-                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                .clip(CircleShape)
-                .clickable(enabled = mode != SyncBadgeMode.SYNCING, onClick = onClick)
-                .testTag("sync_status_pill"),
-            contentAlignment = Alignment.Center
-        ) {
-            iconBadge()
-        }
-    } else {
-        Box(
-            modifier = modifier.testTag("sync_status_pill"),
-            contentAlignment = Alignment.Center
-        ) {
-            iconBadge()
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun KostellaPullToRefreshBox(
+    isSyncing: Boolean,
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier,
+    contentAlignment: Alignment = Alignment.TopStart,
+    content: @Composable BoxScope.() -> Unit
+) {
+    var localRefreshing by remember { mutableStateOf(false) }
+    var sawSyncStart by remember { mutableStateOf(false) }
+
+    LaunchedEffect(localRefreshing, isSyncing) {
+        if (!localRefreshing) return@LaunchedEffect
+        if (isSyncing) {
+            sawSyncStart = true
+        } else {
+            delay(if (sawSyncStart) 120L else 450L)
+            localRefreshing = false
+            sawSyncStart = false
         }
     }
+
+    val pullState = rememberPullToRefreshState()
+    val refreshing = localRefreshing || isSyncing
+
+    PullToRefreshBox(
+        isRefreshing = refreshing,
+        onRefresh = {
+            localRefreshing = true
+            sawSyncStart = isSyncing
+            onRefresh()
+        },
+        state = pullState,
+        modifier = modifier,
+        contentAlignment = contentAlignment,
+        indicator = {
+            PullToRefreshDefaults.Indicator(
+                state = pullState,
+                isRefreshing = refreshing,
+                containerColor = MaterialTheme.colorScheme.surface,
+                color = EarthyBrown,
+                modifier = Modifier.align(Alignment.TopCenter)
+            )
+        },
+        content = content
+    )
 }
 
 @Composable

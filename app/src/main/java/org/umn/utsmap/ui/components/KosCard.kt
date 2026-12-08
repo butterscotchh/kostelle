@@ -192,8 +192,12 @@ fun KosCard(
                         style = MaterialTheme.typography.titleMedium,
                         color = EarthyBrown,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp
+                        fontSize = 15.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
+                    Spacer(modifier = Modifier.width(8.dp))
                     Surface(
                         shape = RoundedCornerShape(8.dp),
                         color = if (isAvailable) MutedGreen.copy(alpha = 0.14f) else TerracottaError.copy(alpha = 0.12f)
@@ -203,7 +207,8 @@ fun KosCard(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                             color = if (isAvailable) MutedGreenDark else TerracottaError,
                             fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
                         )
                     }
                 }

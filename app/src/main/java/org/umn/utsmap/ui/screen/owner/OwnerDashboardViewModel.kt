@@ -2,13 +2,16 @@ package org.umn.utsmap.ui.screen.owner
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import org.umn.utsmap.data.model.RentalApplication
 import org.umn.utsmap.data.repository.KostellaRepository
 import org.umn.utsmap.data.repository.SyncUiState
+import org.umn.utsmap.data.repository.isPendingApplicationStatus
 import org.umn.utsmap.util.DateTimeUtils
 
 data class MonthlyCashflowPoint(
@@ -32,6 +35,9 @@ class OwnerDashboardViewModel : ViewModel() {
     val syncState: StateFlow<SyncUiState> = KostellaRepository.syncState
     val pendingSyncCount: StateFlow<Int> = KostellaRepository.pendingSyncCount
 
+    private val _actionError = MutableStateFlow<String?>(null)
+    val actionError: StateFlow<String?> = _actionError.asStateFlow()
+
     val uiState: StateFlow<OwnerDashboardUiState> = combine(
         KostellaRepository.userSession,
         KostellaRepository.kosList,
@@ -42,7 +48,9 @@ class OwnerDashboardViewModel : ViewModel() {
         val availableRooms = kosList.sumOf { it.availableRooms }
         val occupiedRooms = kosList.sumOf { it.occupiedRooms }
         val paidRevenue = invoices.filter { it.status == "Lunas" }.sumOf { it.totalAmount }
-        val unpaidRevenue = invoices.filter { it.status != "Lunas" }.sumOf { it.totalAmount }
+        val unpaidRevenue = invoices
+            .filter { it.status != "Lunas" && it.status != "Dibatalkan" }
+            .sumOf { it.totalAmount }
 
         val today = DateTimeUtils.today()
         val cashflow = listOf(
@@ -52,13 +60,15 @@ class OwnerDashboardViewModel : ViewModel() {
             MonthlyCashflowPoint(DateTimeUtils.formatShortMonth(today), paidRevenue)
         )
 
-        val sortedApplications = applications.sortedBy {
-            when (it.status) {
-                "Menunggu ACC" -> 0
-                "Disetujui" -> 1
-                else -> 2
+        val sortedApplications = applications
+            .filterNot { it.status == "Dibatalkan" && it.invoiceId.isBlank() }
+            .sortedBy {
+                when {
+                    isPendingApplicationStatus(it.status) -> 0
+                    it.status == "Disetujui" -> 1
+                    else -> 2
+                }
             }
-        }
 
         OwnerDashboardUiState(
             ownerName = session.fullName.ifBlank { "Pemilik Kos" },
@@ -77,11 +87,17 @@ class OwnerDashboardViewModel : ViewModel() {
         initialValue = OwnerDashboardUiState()
     )
 
+    fun clearActionError() {
+        _actionError.value = null
+    }
+
     fun approveApplication(applicationId: String) {
-        KostellaRepository.approveApplication(applicationId)
+        val result = KostellaRepository.approveApplication(applicationId)
+        _actionError.value = result.exceptionOrNull()?.message
     }
 
     fun rejectApplication(applicationId: String) {
+        _actionError.value = null
         KostellaRepository.rejectApplication(applicationId)
     }
 

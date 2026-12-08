@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.stateIn
 import org.umn.utsmap.data.model.Invoice
 import org.umn.utsmap.data.model.Kos
 import org.umn.utsmap.data.repository.KostellaRepository
+import org.umn.utsmap.data.repository.SyncUiState
 
 data class OwnerBillingUiState(
     val selectedFilter: String = "Semua",
@@ -26,6 +27,9 @@ class OwnerBillingViewModel : ViewModel() {
     private val _selectedFilter = MutableStateFlow("Semua")
     val selectedFilter: StateFlow<String> = _selectedFilter.asStateFlow()
 
+    val syncState: StateFlow<SyncUiState> = KostellaRepository.syncState
+    val pendingSyncCount: StateFlow<Int> = KostellaRepository.pendingSyncCount
+
     val uiState: StateFlow<OwnerBillingUiState> = combine(
         KostellaRepository.invoices,
         KostellaRepository.kosList,
@@ -34,14 +38,27 @@ class OwnerBillingViewModel : ViewModel() {
         val filtered = allInvoices
             .filter { inv ->
                 when (filter) {
-                    "Belum dibayar" -> inv.status != "Lunas"
+                    "Belum dibayar" -> inv.status != "Lunas" && inv.status != "Dibatalkan"
                     "Lunas" -> inv.status == "Lunas"
                     else -> true
                 }
             }
-            .sortedWith(compareBy({ it.status == "Lunas" }, { it.dueDateEpochDay }, { it.monthIndex }))
+            .sortedWith(
+                compareBy(
+                    {
+                        when (it.status) {
+                            "Menunggu Verifikasi" -> 0
+                            "Belum dibayar" -> 1
+                            "Lunas" -> 2
+                            else -> 3
+                        }
+                    },
+                    { it.dueDateEpochDay },
+                    { it.monthIndex }
+                )
+            )
         val paidInvoices = allInvoices.filter { it.status == "Lunas" }
-        val unpaidInvoices = allInvoices.filter { it.status != "Lunas" }
+        val unpaidInvoices = allInvoices.filter { it.status != "Lunas" && it.status != "Dibatalkan" }
 
         OwnerBillingUiState(
             selectedFilter = filter,
@@ -63,7 +80,11 @@ class OwnerBillingViewModel : ViewModel() {
     }
 
     fun markPaidByOwner(invoiceId: String) {
-        KostellaRepository.markInvoicePaid(invoiceId, "Konfirmasi Pemilik")
+        KostellaRepository.verifyInvoicePaidByOwner(invoiceId)
+    }
+
+    fun requestManualSync() {
+        KostellaRepository.requestManualSync()
     }
 
     fun createBill(

@@ -28,6 +28,23 @@ class PaymentViewModel(savedStateHandle: SavedStateHandle) : ViewModel() {
     var isLoading by mutableStateOf(false)
         private set
 
+    init {
+        viewModelScope.launch {
+            KostellaRepository.invoices.collect { list ->
+                val latest = list.find { it.invoiceId == invoice.invoiceId }
+                if (latest != null) {
+                    invoice = latest
+                    if (!isLoading) {
+                        paymentStatus = latest.status
+                        if (latest.paymentProofUri.isNotBlank() && paymentProofUri.isBlank()) {
+                            paymentProofUri = latest.paymentProofUri
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fun selectTab(index: Int) {
         selectedTab = index
     }
@@ -37,13 +54,18 @@ class PaymentViewModel(savedStateHandle: SavedStateHandle) : ViewModel() {
     }
 
     fun payNow(onSuccess: () -> Unit = {}) {
-        if (isLoading || paymentStatus == "Lunas") return
+        if (isLoading ||
+            paymentStatus == "Lunas" ||
+            paymentStatus == "Menunggu Verifikasi" ||
+            paymentStatus == "Dibatalkan"
+        ) {
+            return
+        }
         val method = if (selectedTab == 0) "BCA Virtual Account" else "QRIS"
         viewModelScope.launch {
             isLoading = true
-            paymentStatus = "Menunggu Verifikasi"
-            delay(800)
-            KostellaRepository.markInvoicePaid(
+            delay(500)
+            KostellaRepository.submitInvoicePayment(
                 invoiceId = invoice.invoiceId,
                 paymentMethod = method,
                 paymentProofUri = paymentProofUri

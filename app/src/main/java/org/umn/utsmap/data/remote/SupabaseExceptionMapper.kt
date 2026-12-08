@@ -45,6 +45,16 @@ fun Throwable.toUserFriendlyMessage(): String {
             }
         }
 
+        lower.contains("akun dengan email tersebut tidak ditemukan") ->
+            "Akun dengan email tersebut tidak ditemukan."
+
+        lower.contains("kata sandi minimal 6 karakter") ->
+            "Kata sandi minimal 6 karakter."
+
+        lower.contains("reset_password_direct") &&
+            (lower.contains("could not find") || lower.contains("does not exist")) ->
+            "Fungsi lupa kata sandi belum aktif di Supabase. Jalankan skrip schema.sql terbaru."
+
         lower.contains("relation") && lower.contains("does not exist") ->
             "Tabel database Supabase belum dibuat. Jalankan skrip schema.sql di SQL Editor Supabase."
 

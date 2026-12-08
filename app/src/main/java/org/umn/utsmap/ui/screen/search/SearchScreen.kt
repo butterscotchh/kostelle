@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -48,6 +49,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -72,6 +74,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -84,6 +87,7 @@ import org.umn.utsmap.location.rememberLocationPermissionLauncher
 import org.umn.utsmap.ui.components.KosCard
 import org.umn.utsmap.ui.components.KosMapView
 import org.umn.utsmap.ui.components.KostellaBottomBar
+import org.umn.utsmap.ui.components.KostellaPullToRefreshBox
 import org.umn.utsmap.ui.components.SyncProgressStrip
 import org.umn.utsmap.ui.components.SyncStatusPill
 import org.umn.utsmap.ui.theme.EarthyBrown
@@ -157,11 +161,17 @@ fun SearchScreen(
         },
         containerColor = MaterialTheme.colorScheme.background
     ) { paddingValues ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(paddingValues),
+            contentAlignment = Alignment.TopCenter
+        ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(paddingValues)
-                .padding(horizontal = 20.dp, vertical = 16.dp)
+                .widthIn(max = 600.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
             SyncProgressStrip(
                 isSyncing = syncState.isSyncing,
@@ -176,14 +186,18 @@ fun SearchScreen(
                     Text(
                         text = "Mau ngekos di mana?",
                         style = MaterialTheme.typography.titleLarge,
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.Bold
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "Info kamar akurat dengan biaya transparan & siap huni",
+                        text = "Info kamar akurat & biaya transparan",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 14.sp
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 SyncStatusPill(
@@ -191,12 +205,11 @@ fun SearchScreen(
                     isSyncing = syncState.isSyncing,
                     isSupabaseConfigured = syncState.isSupabaseConfigured,
                     pendingSyncCount = pendingSyncCount,
-                    workState = syncState.workState,
-                    onClick = { viewModel.requestManualSync() }
+                    workState = syncState.workState
                 )
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -209,9 +222,22 @@ fun SearchScreen(
                     modifier = Modifier
                         .weight(1f)
                         .testTag("search_input"),
-                    placeholder = { Text("Masukkan nama kos, area, atau kampus...") },
+                    textStyle = LocalTextStyle.current.copy(fontSize = 14.sp),
+                    placeholder = {
+                        Text(
+                            text = "Cari kos atau lokasi...",
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     leadingIcon = {
-                        Icon(Icons.Default.Search, contentDescription = null, tint = EarthyBrown)
+                        Icon(
+                            Icons.Default.Search,
+                            contentDescription = null,
+                            tint = EarthyBrown,
+                            modifier = Modifier.size(20.dp)
+                        )
                     },
                     trailingIcon = {
                         if (searchQuery.isNotEmpty()) {
@@ -231,7 +257,7 @@ fun SearchScreen(
                 IconButton(
                     onClick = { showFilterSheet = true },
                     modifier = Modifier
-                        .size(56.dp)
+                        .size(52.dp)
                         .border(1.dp, OutlineBorder, RoundedCornerShape(12.dp))
                         .testTag("btn_open_filter")
                 ) {
@@ -367,60 +393,70 @@ fun SearchScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            if (kosList.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(vertical = 32.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+            KostellaPullToRefreshBox(
+                isSyncing = syncState.isSyncing,
+                onRefresh = { viewModel.requestManualSync() },
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                if (kosList.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(vertical = 32.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.SearchOff,
-                            contentDescription = null,
-                            tint = EarthyBrown.copy(alpha = 0.6f),
-                            modifier = Modifier.size(56.dp)
-                        )
-                        Text(
-                            text = "Belum ada kos yang sesuai",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp
-                        )
-                        Text(
-                            text = "Sesuaikan filter atau kata kunci untuk melihat pilihan kamar lain.",
-                            fontSize = 13.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center
-                        )
-                        OutlinedButton(
-                            onClick = { viewModel.resetFilters() },
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, EarthyBrown),
-                            modifier = Modifier.testTag("btn_reset_filter")
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text("Reset Filter", color = EarthyBrown, fontWeight = FontWeight.SemiBold)
+                            Icon(
+                                imageVector = Icons.Default.SearchOff,
+                                contentDescription = null,
+                                tint = EarthyBrown.copy(alpha = 0.6f),
+                                modifier = Modifier.size(56.dp)
+                            )
+                            Text(
+                                text = "Belum ada kos yang sesuai",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp
+                            )
+                            Text(
+                                text = "Sesuaikan filter atau kata kunci untuk melihat pilihan kamar lain.",
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                            OutlinedButton(
+                                onClick = { viewModel.resetFilters() },
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, EarthyBrown),
+                                modifier = Modifier.testTag("btn_reset_filter")
+                            ) {
+                                Text("Reset Filter", color = EarthyBrown, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        contentPadding = PaddingValues(bottom = 16.dp)
+                    ) {
+                        items(kosList, key = { it.id }) { kos ->
+                            KosCard(
+                                kos = kos,
+                                onClick = { onKosClick(kos.id) },
+                                onFavoriteClick = { viewModel.toggleFavorite(kos.id) },
+                                userDistanceLabel = userDistanceLabels[kos.id]
+                            )
                         }
                     }
                 }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                    contentPadding = PaddingValues(bottom = 16.dp)
-                ) {
-                    items(kosList, key = { it.id }) { kos ->
-                        KosCard(
-                            kos = kos,
-                            onClick = { onKosClick(kos.id) },
-                            onFavoriteClick = { viewModel.toggleFavorite(kos.id) },
-                            userDistanceLabel = userDistanceLabels[kos.id]
-                        )
-                    }
-                }
             }
+        }
         }
     }
 

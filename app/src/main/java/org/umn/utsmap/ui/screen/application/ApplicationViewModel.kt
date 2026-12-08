@@ -43,6 +43,16 @@ class ApplicationViewModel(savedStateHandle: SavedStateHandle) : ViewModel() {
     var ktpImageUri by mutableStateOf("")
         private set
 
+    var submitError by mutableStateOf<String?>(null)
+        private set
+
+    val activePendingApplication: RentalApplication?
+        get() = KostellaRepository.getActivePendingApplication(email)
+            ?: KostellaRepository.getActivePendingApplication()
+
+    val hasPendingApplication: Boolean
+        get() = activePendingApplication != null
+
     val durationMonths: Int
         get() = parseDurationMonths(rentalDuration)
 
@@ -56,7 +66,9 @@ class ApplicationViewModel(savedStateHandle: SavedStateHandle) : ViewModel() {
         get() = phoneNumber.length >= 9 && phoneNumber.all { it.isDigit() }
 
     val isFormValid: Boolean
-        get() = fullName.isNotBlank() &&
+        get() = !hasPendingApplication &&
+            selectedKos.availableRooms > 0 &&
+            fullName.isNotBlank() &&
             phoneNumber.isNotBlank() &&
             isPhoneValid &&
             email.isNotBlank() &&
@@ -64,9 +76,23 @@ class ApplicationViewModel(savedStateHandle: SavedStateHandle) : ViewModel() {
             rentalDuration.isNotBlank() &&
             startDate.isNotBlank()
 
-    fun updateFullName(value: String) { fullName = value }
-    fun updatePhoneNumber(value: String) { if (value.all { it.isDigit() }) phoneNumber = value }
-    fun updateEmail(value: String) { email = value }
+    fun updateFullName(value: String) {
+        fullName = value
+        submitError = null
+    }
+
+    fun updatePhoneNumber(value: String) {
+        if (value.all { it.isDigit() }) {
+            phoneNumber = value
+            submitError = null
+        }
+    }
+
+    fun updateEmail(value: String) {
+        email = value
+        submitError = null
+    }
+
     fun updateRentalDuration(value: String) { rentalDuration = value }
 
     fun updateStartDateFromPicker(dateMillis: Long) {
@@ -78,7 +104,7 @@ class ApplicationViewModel(savedStateHandle: SavedStateHandle) : ViewModel() {
     fun updateNotes(value: String) { notes = value }
     fun updateKtpImageUri(value: String) { ktpImageUri = value }
 
-    fun submitApplication(): RentalApplication {
+    fun submitApplication(onSuccess: () -> Unit = {}) {
         val form = ApplicationForm(
             fullName = fullName.trim(),
             phoneNumber = phoneNumber.trim(),
@@ -89,6 +115,13 @@ class ApplicationViewModel(savedStateHandle: SavedStateHandle) : ViewModel() {
             notes = notes.trim(),
             ktpImageUri = ktpImageUri
         )
-        return KostellaRepository.submitApplication(selectedKos.id, form)
+        KostellaRepository.submitApplication(selectedKos.id, form)
+            .onSuccess {
+                submitError = null
+                onSuccess()
+            }
+            .onFailure { err ->
+                submitError = err.message ?: "Pengajuan sewa tidak dapat dikirim."
+            }
     }
 }

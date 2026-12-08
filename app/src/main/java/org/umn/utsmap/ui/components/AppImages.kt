@@ -1,5 +1,8 @@
 package org.umn.utsmap.ui.components
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -21,8 +24,12 @@ import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,6 +39,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.launch
@@ -40,6 +49,7 @@ import org.umn.utsmap.data.remote.ImageUploadResult
 import org.umn.utsmap.ui.theme.EarthyBrown
 import org.umn.utsmap.ui.theme.OutlineBorder
 import org.umn.utsmap.util.ImageStorageHelper
+import java.io.File
 
 @Composable
 fun KosPhoto(
@@ -194,5 +204,117 @@ fun rememberImageUploadLauncher(
     }
     return {
         launcher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+    }
+}
+
+@Composable
+fun rememberDocumentUploadLauncher(
+    folder: String,
+    prefix: String,
+    mimeTypes: Array<String> = arrayOf("image/*", "application/pdf"),
+    errorMessage: String,
+    onUploaded: (ImageUploadResult) -> Unit
+): () -> Unit {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    val launcher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            coroutineScope.launch {
+                val uploaded = ImageRepository.saveAndUploadImage(
+                    context = context,
+                    sourceUri = uri,
+                    folder = folder,
+                    prefix = prefix
+                )
+                if (uploaded != null) {
+                    onUploaded(uploaded)
+                } else {
+                    Toast.makeText(context, errorMessage, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+    return {
+        runCatching {
+            launcher.launch(mimeTypes)
+        }.onFailure {
+            Toast.makeText(context, errorMessage, Toast.LENGTH_SHORT).show()
+        }
+    }
+}
+
+@Composable
+fun rememberCameraCaptureLauncher(
+    folder: String,
+    prefix: String,
+    errorMessage: String,
+    onPermissionDenied: () -> Unit = {},
+    onUploaded: (ImageUploadResult) -> Unit
+): () -> Unit {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    var pendingCapturePath by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val takePictureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val capturedPath = pendingCapturePath
+        pendingCapturePath = null
+        if (success && !capturedPath.isNullOrBlank()) {
+            coroutineScope.launch {
+                val uploaded = ImageRepository.saveAndUploadImage(
+                    context = context,
+                    sourceUri = Uri.fromFile(File(capturedPath)),
+                    folder = folder,
+                    prefix = prefix
+                )
+                ImageStorageHelper.cleanupTempFile(capturedPath)
+                if (uploaded != null) {
+                    onUploaded(uploaded)
+                } else {
+                    Toast.makeText(context, errorMessage, Toast.LENGTH_SHORT).show()
+                }
+            }
+        } else {
+            ImageStorageHelper.cleanupTempFile(capturedPath)
+        }
+    }
+
+    fun launchCameraInternal() {
+        runCatching {
+            val tempFile = ImageStorageHelper.createCameraTempImageFile(context, prefix)
+            pendingCapturePath = tempFile.absolutePath
+            val authority = "${context.packageName}.fileprovider"
+            val outputUri = FileProvider.getUriForFile(context, authority, tempFile)
+            takePictureLauncher.launch(outputUri)
+        }.onFailure {
+            ImageStorageHelper.cleanupTempFile(pendingCapturePath)
+            pendingCapturePath = null
+            Toast.makeText(context, "Kamera tidak tersedia pada perangkat ini", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            launchCameraInternal()
+        } else {
+            onPermissionDenied()
+        }
+    }
+
+    return {
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            launchCameraInternal()
+        } else {
+            permissionLauncher.launch(Manifest.permission.CAMERA)
+        }
     }
 }

@@ -62,8 +62,16 @@ class NotificationViewModel : ViewModel() {
             initialValue = 0
         )
 
+    val paidInvoiceCount: StateFlow<Int> = myInvoices
+        .map { list -> list.count { it.status == "Lunas" } }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = 0
+        )
+
     val unpaidInvoiceCount: StateFlow<Int> = myInvoices
-        .map { list -> list.count { it.status != "Lunas" } }
+        .map { list -> list.count { it.status != "Lunas" && it.status != "Dibatalkan" } }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
@@ -71,7 +79,10 @@ class NotificationViewModel : ViewModel() {
         )
 
     val activeUnpaidInvoice: StateFlow<Invoice?> = myInvoices
-        .map { list -> list.firstOrNull { it.status != "Lunas" } }
+        .map { list ->
+            list.firstOrNull { it.status == "Belum dibayar" }
+                ?: list.firstOrNull { it.status == "Menunggu Verifikasi" }
+        }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
@@ -84,7 +95,7 @@ class NotificationViewModel : ViewModel() {
     ) { invoices, filter ->
         invoices.filter { inv ->
             when (filter) {
-                "Belum dibayar" -> inv.status != "Lunas"
+                "Belum dibayar" -> inv.status != "Lunas" && inv.status != "Dibatalkan"
                 "Lunas" -> inv.status == "Lunas"
                 else -> true
             }

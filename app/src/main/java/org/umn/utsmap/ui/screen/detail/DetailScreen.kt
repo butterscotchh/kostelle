@@ -101,6 +101,7 @@ fun DetailScreen(
 ) {
     val kos by viewModel.kos.collectAsStateWithLifecycle()
     val isLoggedInTenant by viewModel.isLoggedInTenant.collectAsStateWithLifecycle()
+    val pendingApplication by viewModel.pendingApplication.collectAsStateWithLifecycle()
     val gpsState by viewModel.gpsState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val clipboard = LocalClipboard.current
@@ -182,17 +183,36 @@ fun DetailScreen(
             )
         },
         bottomBar = {
+            val activePending = pendingApplication
+            val hasPending = activePending != null
+            val hasAvailableRooms = currentKos.availableRooms > 0
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 color = MaterialTheme.colorScheme.surface,
                 tonalElevation = 8.dp,
                 shadowElevation = 8.dp
             ) {
-                Box(
+                Column(
                     modifier = Modifier
                         .navigationBarsPadding()
-                        .padding(16.dp)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    if (activePending != null) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp),
+                            color = WarmOchre.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = "Pengajuan ${activePending.kosName} (${activePending.roomNumber}) masih Pending. Tunggu keputusan pemilik sebelum mengajukan kos lagi.",
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                fontSize = 12.sp,
+                                color = EarthyBrown,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
                     Button(
                         onClick = {
                             if (isLoggedInTenant) {
@@ -201,14 +221,27 @@ fun DetailScreen(
                                 showAuthPromptDialog = true
                             }
                         },
+                        enabled = !hasPending && hasAvailableRooms,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(50.dp)
                             .testTag("btn_ajukan_sewa"),
                         shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = EarthyBrown)
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = EarthyBrown,
+                            disabledContainerColor = OutlineBorder
+                        )
                     ) {
-                        Text(text = "Ajukan Sewa", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        Text(
+                            text = when {
+                                hasPending -> "Pengajuan Pending Aktif"
+                                !hasAvailableRooms -> "Kamar Penuh"
+                                else -> "Ajukan Sewa"
+                            },
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
                     }
                 }
             }

@@ -187,7 +187,7 @@ object DummyData {
             startDate = "10 Des 2026",
             startDateIso = "2026-12-10",
             notes = "Mohon kamar dekat area parkir motor",
-            status = "Menunggu ACC",
+            status = "Pending",
             invoiceId = "",
             submittedAt = "6 Des 2026"
         ),

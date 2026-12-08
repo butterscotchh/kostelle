@@ -49,6 +49,51 @@ class AuthViewModel(savedStateHandle: SavedStateHandle) : ViewModel() {
         _uiState.update { it.copy(errorMessage = null, infoMessage = null) }
     }
 
+    fun clearResetError() {
+        _uiState.update { it.copy(resetPasswordError = null) }
+    }
+
+    fun resetPasswordDirect(
+        email: String,
+        newPassword: String,
+        confirmPassword: String,
+        onSuccess: () -> Unit
+    ) {
+        val emailError = AuthValidator.validateEmail(email)
+        val passError = AuthValidator.validatePassword(newPassword)
+        val confirmError = AuthValidator.validateConfirmPassword(newPassword, confirmPassword)
+        val validationError = emailError ?: passError ?: confirmError
+        if (validationError != null) {
+            _uiState.update { it.copy(resetPasswordError = validationError) }
+            return
+        }
+
+        val cleanEmail = email.trim().lowercase()
+        viewModelScope.launch {
+            _uiState.update { it.copy(isResettingPassword = true, resetPasswordError = null) }
+            val result = KostellaRepository.resetPasswordDirect(cleanEmail, newPassword)
+            result.onSuccess { message ->
+                _uiState.update {
+                    it.copy(
+                        email = cleanEmail,
+                        isResettingPassword = false,
+                        resetPasswordError = null,
+                        errorMessage = null,
+                        infoMessage = message
+                    )
+                }
+                onSuccess()
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isResettingPassword = false,
+                        resetPasswordError = err.message ?: "Gagal mengubah kata sandi."
+                    )
+                }
+            }
+        }
+    }
+
     fun login(password: String, onSuccess: (UserRole) -> Unit) {
         val current = _uiState.value
         val emailError = AuthValidator.validateEmail(current.email)

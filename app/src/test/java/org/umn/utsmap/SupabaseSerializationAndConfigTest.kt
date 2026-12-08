@@ -85,12 +85,13 @@ class SupabaseSerializationAndConfigTest {
             startDate = "1 Des 2026",
             startDateIso = "2026-12-01",
             notes = "",
-            status = "Menunggu ACC",
+            status = "Pending",
             invoiceId = "",
             submittedAt = "1 Des 2026",
             ktpImageUri = "https://cdn.example.com/ktp.jpg"
         )
         val restoredApp = appEntity.toRemoteDto(tenantUserId = "user-1").toLocalEntity()
+        assertEquals("Pending", restoredApp.status)
         assertEquals("https://cdn.example.com/ktp.jpg", restoredApp.ktpImageUri)
 
         val invoiceEntity = InvoiceEntity(

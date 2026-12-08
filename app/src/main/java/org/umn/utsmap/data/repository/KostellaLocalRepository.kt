@@ -147,6 +147,7 @@ class KostellaLocalRepository(
                     )
                 }
             }
+            reconcileKosCountsFromRoomUnits()
         }
 
         if (applicationDao.getApplicationCount() == 0) {
@@ -200,7 +201,7 @@ class KostellaLocalRepository(
         kosDao.updateFavorite(kosId = kosId, isFavorite = isFavorite)
     }
 
-    suspend fun replaceRoomUnitsForKos(kosId: Int, totalRooms: Int, availableRooms: Int) {
+    suspend fun replaceRoomUnitsForKos(kosId: Int, totalRooms: Int, availableRooms: Int): Int {
         val existingUnits = roomUnitDao.getRoomUnitsByKosOnce(kosId)
         val prefix = kosPrefix(kosId)
         val safeTotal = totalRooms.coerceAtLeast(1)
@@ -244,8 +245,9 @@ class KostellaLocalRepository(
                 else -> ""
             }
             val changed = existing == null || existing.isOccupied != shouldOccupy || existing.tenantName != resolvedName
+            val deterministicUuid = UUID.nameUUIDFromBytes("room-$kosId-$roomNum".toByteArray()).toString()
             RoomUnitEntity(
-                uuid = existing?.uuid ?: UUID.randomUUID().toString(),
+                uuid = existing?.uuid ?: deterministicUuid,
                 kosId = kosId,
                 roomNumber = roomNum,
                 isOccupied = shouldOccupy,
@@ -255,22 +257,27 @@ class KostellaLocalRepository(
                     changed && existing.syncStatus == SyncStatus.SYNCED -> SyncStatus.PENDING_UPDATE
                     else -> existing.syncStatus
                 },
-                updatedAt = if (changed) now else existing?.updatedAt ?: now
+                updatedAt = if (changed) now else existing?.updatedAt ?: now,
+                isDeleted = false
             )
         }
         roomUnitDao.insertAllRoomUnits(updatedUnits)
+        val actualOccupied = updatedUnits.count { it.isOccupied }
+        return (safeTotal - actualOccupied).coerceIn(0, safeTotal)
     }
 
     suspend fun assignOccupantToRoom(kosId: Int, roomNumber: String, tenantName: String) {
         val now = System.currentTimeMillis()
         val existingUnits = roomUnitDao.getRoomUnitsByKosOnce(kosId)
-        val matched = existingUnits.find { it.roomNumber.equals(roomNumber.trim(), ignoreCase = true) }
+        val cleanRoom = roomNumber.trim().ifBlank { "${kosPrefix(kosId)}-01" }
+        val matched = existingUnits.find { it.roomNumber.equals(cleanRoom, ignoreCase = true) }
         val cleanName = tenantName.trim()
         if (matched != null) {
             roomUnitDao.insertRoomUnit(
                 matched.copy(
                     isOccupied = cleanName.isNotEmpty(),
                     tenantName = cleanName,
+                    isDeleted = false,
                     syncStatus = if (matched.syncStatus == SyncStatus.PENDING_CREATE) {
                         SyncStatus.PENDING_CREATE
                     } else {
@@ -280,11 +287,12 @@ class KostellaLocalRepository(
                 )
             )
         } else {
+            val deterministicUuid = UUID.nameUUIDFromBytes("room-$kosId-$cleanRoom".toByteArray()).toString()
             roomUnitDao.insertRoomUnit(
                 RoomUnitEntity(
-                    uuid = UUID.randomUUID().toString(),
+                    uuid = deterministicUuid,
                     kosId = kosId,
-                    roomNumber = roomNumber.trim().ifBlank { "${kosPrefix(kosId)}-01" },
+                    roomNumber = cleanRoom,
                     isOccupied = cleanName.isNotEmpty(),
                     tenantName = cleanName,
                     syncStatus = SyncStatus.PENDING_CREATE,
@@ -320,11 +328,45 @@ class KostellaLocalRepository(
         return roomUnitDao.getRoomUnitsByKosOnce(kosId).count { it.isOccupied }
     }
 
+    suspend fun getRoomUnitsByKosOnce(kosId: Int): List<RoomUnitEntity> {
+        return roomUnitDao.getRoomUnitsByKosOnce(kosId)
+    }
+
+    suspend fun reconcileKosCountsFromRoomUnits() {
+        val allKos = kosDao.getAllKosOnce()
+        val updated = allKos.mapNotNull { kos ->
+            val units = roomUnitDao.getRoomUnitsByKosOnce(kos.id)
+            if (units.isEmpty()) {
+                null
+            } else {
+                val actualTotal = units.size.coerceAtLeast(1)
+                val actualAvailable = units.count { !it.isOccupied }.coerceIn(0, actualTotal)
+                val expectedCategory = "${kos.roomType} · $actualAvailable kamar"
+                if (kos.totalRooms != actualTotal ||
+                    kos.availableRooms != actualAvailable ||
+                    kos.category != expectedCategory
+                ) {
+                    kos.copy(
+                        totalRooms = actualTotal,
+                        availableRooms = actualAvailable,
+                        category = expectedCategory
+                    )
+                } else {
+                    null
+                }
+            }
+        }
+        if (updated.isNotEmpty()) {
+            kosDao.insertAllKos(updated)
+        }
+    }
+
     private fun kosPrefix(kosId: Int): String = when (kosId) {
         1 -> "A"
         2 -> "B"
         3 -> "C"
-        else -> "D"
+        4 -> "D"
+        else -> "K${kosId.toString().takeLast(3)}"
     }
 
     suspend fun softDeleteKos(kosId: Int) {
@@ -453,6 +495,7 @@ class KostellaLocalRepository(
         if (toInsert.isNotEmpty()) {
             kosDao.insertAllKos(toInsert)
         }
+        reconcileKosCountsFromRoomUnits()
     }
 
     suspend fun mergeRemoteRoomUnits(remoteList: List<RoomUnitEntity>) {
@@ -465,6 +508,7 @@ class KostellaLocalRepository(
         if (toInsert.isNotEmpty()) {
             roomUnitDao.insertAllRoomUnits(toInsert)
         }
+        reconcileKosCountsFromRoomUnits()
     }
 
     suspend fun mergeRemoteApplications(remoteList: List<RentalApplicationEntity>) {

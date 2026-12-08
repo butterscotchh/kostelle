@@ -3,6 +3,7 @@ package org.umn.utsmap.ui.screen.owner
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,7 +19,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -70,6 +73,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import org.umn.utsmap.data.dummy.formatRupiah
 import org.umn.utsmap.data.model.Kos
 import org.umn.utsmap.ui.components.KosPhoto
+import org.umn.utsmap.ui.components.KostellaPullToRefreshBox
 import org.umn.utsmap.ui.components.OwnerBottomBar
 import org.umn.utsmap.ui.components.SyncProgressStrip
 import org.umn.utsmap.ui.components.SyncStatusPill
@@ -160,8 +164,7 @@ fun ManageRoomsScreen(
                             isSyncing = syncState.isSyncing,
                             isSupabaseConfigured = syncState.isSupabaseConfigured,
                             pendingSyncCount = pendingSyncCount,
-                            workState = syncState.workState,
-                            onClick = { viewModel.requestManualSync() }
+                            workState = syncState.workState
                         )
                     }
                 },
@@ -199,13 +202,21 @@ fun ManageRoomsScreen(
                 workState = syncState.workState
             )
             if (activeDetail != null) {
-                OwnerKosDetailView(
-                    detail = activeDetail,
-                    roomFilter = roomFilter,
-                    onRoomFilterSelected = { viewModel.setRoomFilter(it) },
-                    onRoomClick = { room -> roomToEdit = room },
-                    modifier = Modifier.fillMaxSize()
-                )
+                KostellaPullToRefreshBox(
+                    isSyncing = syncState.isSyncing,
+                    onRefresh = { viewModel.requestManualSync() },
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                ) {
+                    OwnerKosDetailView(
+                        detail = activeDetail,
+                        roomFilter = roomFilter,
+                        onRoomFilterSelected = { viewModel.setRoomFilter(it) },
+                        onRoomClick = { room -> roomToEdit = room },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             } else {
                 Column(
                     modifier = Modifier
@@ -217,75 +228,100 @@ fun ManageRoomsScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .widthIn(max = 600.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { viewModel.updateSearchQuery(it) },
-                        placeholder = { Text("Cari kos atau nama penghuni...") },
-                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = EarthyBrown) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("owner_search_kos")
-                    )
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OWNER_STATUS_FILTERS.forEach { filter ->
-                            FilterChip(
-                                selected = statusFilter == filter,
-                                onClick = { viewModel.setStatusFilter(filter) },
-                                label = {
-                                    Text(
-                                        when (filter) {
-                                            "Kosong" -> "Ada Kamar Kosong"
-                                            "Penuh" -> "Penuh"
-                                            else -> "Semua"
-                                        }
-                                    )
-                                },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = EarthyBrown,
-                                    selectedLabelColor = Color.White
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { viewModel.updateSearchQuery(it) },
+                            placeholder = {
+                                Text(
+                                    text = "Cari kos atau penghuni...",
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
-                            )
-                        }
-                    }
+                            },
+                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = EarthyBrown) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("owner_search_kos")
+                        )
 
-                    if (kosDetails.isEmpty()) {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.MeetingRoom,
-                                    contentDescription = null,
-                                    tint = EarthyBrown.copy(alpha = 0.55f),
-                                    modifier = Modifier.size(48.dp)
+                            OWNER_STATUS_FILTERS.forEach { filter ->
+                                FilterChip(
+                                    selected = statusFilter == filter,
+                                    onClick = { viewModel.setStatusFilter(filter) },
+                                    label = {
+                                        Text(
+                                            when (filter) {
+                                                "Kosong" -> "Ada Kamar Kosong"
+                                                "Penuh" -> "Penuh"
+                                                else -> "Semua"
+                                            },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = EarthyBrown,
+                                        selectedLabelColor = Color.White
+                                    )
                                 )
-                                Text("Belum ada properti yang cocok", fontWeight = FontWeight.Medium)
                             }
                         }
-                    } else {
-                        LazyColumn(
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            contentPadding = PaddingValues(bottom = 84.dp)
+
+                        KostellaPullToRefreshBox(
+                            isSyncing = syncState.isSyncing,
+                            onRefresh = { viewModel.requestManualSync() },
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
                         ) {
-                            items(kosDetails, key = { it.kos.id }) { detail ->
-                                SimpleOwnerKosRow(
-                                    detail = detail,
-                                    onClick = { viewModel.selectKos(detail.kos.id) }
-                                )
+                            if (kosDetails.isEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .verticalScroll(rememberScrollState()),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.MeetingRoom,
+                                            contentDescription = null,
+                                            tint = EarthyBrown.copy(alpha = 0.55f),
+                                            modifier = Modifier.size(48.dp)
+                                        )
+                                        Text("Belum ada properti yang cocok", fontWeight = FontWeight.Medium)
+                                    }
+                                }
+                            } else {
+                                LazyColumn(
+                                    modifier = Modifier.fillMaxSize(),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    contentPadding = PaddingValues(bottom = 84.dp)
+                                ) {
+                                    items(kosDetails, key = { it.kos.id }) { detail ->
+                                        SimpleOwnerKosRow(
+                                            detail = detail,
+                                            onClick = { viewModel.selectKos(detail.kos.id) }
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
-            }
             }
         }
     }
@@ -560,12 +596,17 @@ private fun OwnerKosDetailView(
                         fontSize = 15.sp,
                         color = EarthyBrownDark
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         ROOM_OCCUPANCY_FILTERS.forEach { filter ->
                             FilterChip(
                                 selected = roomFilter == filter,
                                 onClick = { onRoomFilterSelected(filter) },
-                                label = { Text(filter) },
+                                label = { Text(filter, maxLines = 1) },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = EarthyBrown,
                                     selectedLabelColor = Color.White
@@ -800,9 +841,13 @@ private fun RoomOccupantEditDialog(
                     )
                 } else {
                     Text(
-                        text = "Kamar akan ditandai kosong dan menambah jumlah kamar tersedia.",
+                        text = if (room.unit.isOccupied) {
+                            "Mengosongkan kamar akan membatalkan sewa aktif dan tagihan belum lunas milik penghuni terkait."
+                        } else {
+                            "Kamar akan ditandai kosong dan menambah jumlah kamar tersedia."
+                        },
                         fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (room.unit.isOccupied) TerracottaError else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }

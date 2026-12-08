@@ -4,9 +4,12 @@ import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.auth.providers.builtin.Email
 import io.github.jan.supabase.auth.status.SessionStatus
 import io.github.jan.supabase.auth.user.UserInfo
+import io.github.jan.supabase.postgrest.postgrest
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -322,6 +325,39 @@ class AuthRepository(
             fullName = account.fullName,
             role = account.role.name
         )
+    }
+
+    suspend fun resetPasswordDirect(email: String, newPassword: String): Result<String> {
+        val supabase = client
+            ?: return Result.failure(
+                IllegalStateException(
+                    "Supabase belum dikonfigurasi. Isi SUPABASE_URL dan SUPABASE_ANON_KEY di .env local mu."
+                )
+            )
+
+        val normalizedEmail = email.trim().lowercase()
+        if (normalizedEmail.isBlank() || !normalizedEmail.contains("@")) {
+            return Result.failure(IllegalArgumentException("Masukkan format email yang valid."))
+        }
+        if (newPassword.length < 6) {
+            return Result.failure(IllegalArgumentException("Kata sandi baru minimal 6 karakter."))
+        }
+
+        return try {
+            withContext(Dispatchers.IO) {
+                supabase.postgrest.rpc(
+                    function = "reset_password_direct",
+                    parameters = buildJsonObject {
+                        put("target_email", JsonPrimitive(normalizedEmail))
+                        put("new_password", JsonPrimitive(newPassword))
+                    }
+                )
+            }
+            Result.success("Kata sandi untuk $normalizedEmail berhasil diubah. Silakan masuk sekarang.")
+        } catch (t: Throwable) {
+            if (t is CancellationException) throw t
+            Result.failure(IllegalStateException(t.toUserFriendlyMessage(), t))
+        }
     }
 
     suspend fun signOut() {

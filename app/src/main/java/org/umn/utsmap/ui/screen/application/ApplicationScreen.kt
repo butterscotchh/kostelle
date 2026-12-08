@@ -2,7 +2,6 @@ package org.umn.utsmap.ui.screen.application
 
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,6 +24,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -38,6 +41,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -58,22 +62,24 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import org.umn.utsmap.R
 import org.umn.utsmap.data.dummy.formatRupiah
+import org.umn.utsmap.ui.components.KosImagePreview
 import org.umn.utsmap.ui.components.KosPhoto
+import org.umn.utsmap.ui.components.MessageBanner
+import org.umn.utsmap.ui.components.rememberCameraCaptureLauncher
+import org.umn.utsmap.ui.components.rememberDocumentUploadLauncher
 import org.umn.utsmap.ui.theme.EarthyBrown
 import org.umn.utsmap.ui.theme.OutlineBorder
-import androidx.compose.material.icons.filled.Badge
-import androidx.compose.material3.OutlinedButton
-import org.umn.utsmap.R
-import org.umn.utsmap.ui.components.KosImagePreview
-import org.umn.utsmap.ui.components.rememberImageUploadLauncher
+import org.umn.utsmap.ui.theme.TerracottaError
 import org.umn.utsmap.util.DateTimeUtils
+import org.umn.utsmap.util.ImageStorageHelper
 
 private val RENTAL_DURATIONS = listOf("1 Bulan", "3 Bulan", "6 Bulan", "12 Bulan")
 
@@ -87,14 +93,34 @@ fun ApplicationScreen(
     val context = LocalContext.current
     val selectedKos = viewModel.selectedKos
     var showDatePicker by remember { mutableStateOf(false) }
+    var cameraPermissionDenied by remember { mutableStateOf(false) }
 
-    val pickKtpImage = rememberImageUploadLauncher(
+    val pickKtpFile = rememberDocumentUploadLauncher(
         folder = "ktp",
         prefix = "ktp",
-        errorMessage = "Gagal memproses foto KTP"
+        errorMessage = "Gagal memproses file KTP"
     ) { uploaded ->
+        cameraPermissionDenied = false
         viewModel.updateKtpImageUri(uploaded.displayPathOrUrl)
-        Toast.makeText(context, "Foto KTP siap dilampirkan", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, "File KTP siap dilampirkan", Toast.LENGTH_SHORT).show()
+    }
+
+    val captureKtpPhoto = rememberCameraCaptureLauncher(
+        folder = "ktp",
+        prefix = "ktp_cam",
+        errorMessage = "Gagal menyimpan foto KTP dari kamera",
+        onPermissionDenied = {
+            cameraPermissionDenied = true
+            Toast.makeText(
+                context,
+                "Izin kamera ditolak. Anda masih bisa memilih file dari perangkat.",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    ) { uploaded ->
+        cameraPermissionDenied = false
+        viewModel.updateKtpImageUri(uploaded.displayPathOrUrl)
+        Toast.makeText(context, "Foto KTP dari kamera siap dilampirkan", Toast.LENGTH_SHORT).show()
     }
 
     Scaffold(
@@ -128,13 +154,14 @@ fun ApplicationScreen(
                 ) {
                     Button(
                         onClick = {
-                            viewModel.submitApplication()
-                            Toast.makeText(
-                                context,
-                                "Pengajuan sewa dikirim. Menunggu konfirmasi pemilik kos.",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                            onSubmitSuccess()
+                            viewModel.submitApplication {
+                                Toast.makeText(
+                                    context,
+                                    "Pengajuan sewa dikirim (Pending konfirmasi pemilik kos).",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                                onSubmitSuccess()
+                            }
                         },
                         enabled = viewModel.isFormValid,
                         modifier = Modifier
@@ -147,7 +174,12 @@ fun ApplicationScreen(
                             disabledContainerColor = OutlineBorder
                         )
                     ) {
-                        Text(text = "Kirim Pengajuan Sewa", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        Text(
+                            text = if (viewModel.hasPendingApplication) "Pengajuan Pending Aktif" else "Kirim Pengajuan Sewa",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
                     }
                 }
             }
@@ -162,6 +194,19 @@ fun ApplicationScreen(
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            val pendingApp = viewModel.activePendingApplication
+            if (pendingApp != null) {
+                MessageBanner(
+                    message = "Anda masih memiliki pengajuan Pending untuk ${pendingApp.kosName} (${pendingApp.roomNumber}). Tunggu konfirmasi pemilik sebelum mengajukan sewa baru.",
+                    isError = true
+                )
+            } else if (viewModel.submitError != null) {
+                MessageBanner(
+                    message = viewModel.submitError.orEmpty(),
+                    isError = true
+                )
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -323,21 +368,108 @@ fun ApplicationScreen(
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Foto Identitas / KTP (Opsional)",
+                        text = "Lampiran Identitas / KTP (Opsional)",
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 13.sp
                     )
-                    if (viewModel.ktpImageUri.isNotBlank()) {
-                        KosImagePreview(
-                            imageUri = viewModel.ktpImageUri,
-                            fallbackResId = R.drawable.kos1,
-                            contentDescription = "Preview Foto KTP",
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(130.dp)
-                                .clip(RoundedCornerShape(12.dp)),
-                            contentScale = ContentScale.Crop
+                    Text(
+                        text = "Pilih file gambar/PDF dari perangkat atau ambil langsung dengan kamera.",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (cameraPermissionDenied) {
+                        MessageBanner(
+                            message = "Izin kamera ditolak. Aktifkan izin kamera di pengaturan perangkat atau gunakan tombol Pilih File.",
+                            isError = true
                         )
+                    }
+                    if (viewModel.ktpImageUri.isNotBlank()) {
+                        if (ImageStorageHelper.isPdfFile(viewModel.ktpImageUri)) {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp),
+                                color = EarthyBrown.copy(alpha = 0.08f),
+                                border = BorderStroke(1.dp, OutlineBorder)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.PictureAsPdf,
+                                        contentDescription = "Dokumen KTP PDF",
+                                        tint = EarthyBrown,
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Dokumen KTP (PDF) terlampir",
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 13.sp
+                                        )
+                                        Text(
+                                            text = ImageStorageHelper.extractFileName(viewModel.ktpImageUri),
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { viewModel.updateKtpImageUri("") },
+                                        modifier = Modifier.testTag("btn_remove_ktp")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.DeleteOutline,
+                                            contentDescription = "Hapus lampiran KTP",
+                                            tint = TerracottaError
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                KosImagePreview(
+                                    imageUri = viewModel.ktpImageUri,
+                                    fallbackResId = R.drawable.kos1,
+                                    contentDescription = "Preview Foto KTP",
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(140.dp)
+                                        .clip(RoundedCornerShape(12.dp)),
+                                    contentScale = ContentScale.Crop
+                                )
+                                Surface(
+                                    onClick = { viewModel.updateKtpImageUri("") },
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(8.dp)
+                                        .testTag("btn_remove_ktp")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.DeleteOutline,
+                                            contentDescription = "Hapus lampiran KTP",
+                                            tint = TerracottaError,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = "Hapus",
+                                            color = TerracottaError,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -345,7 +477,7 @@ fun ApplicationScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         OutlinedButton(
-                            onClick = pickKtpImage,
+                            onClick = pickKtpFile,
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
@@ -354,23 +486,45 @@ fun ApplicationScreen(
                             border = BorderStroke(1.dp, EarthyBrown)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Badge,
+                                imageVector = Icons.Default.UploadFile,
                                 contentDescription = null,
                                 tint = EarthyBrown,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = if (viewModel.ktpImageUri.isBlank()) "Lampirkan Foto KTP" else "Ganti Foto KTP",
+                                text = "Pilih File",
                                 color = EarthyBrown,
                                 fontWeight = FontWeight.SemiBold,
-                                fontSize = 13.sp
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                        if (viewModel.ktpImageUri.isNotBlank()) {
-                            TextButton(onClick = { viewModel.updateKtpImageUri("") }) {
-                                Text("Hapus", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
-                            }
+                        OutlinedButton(
+                            onClick = captureKtpPhoto,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("btn_camera_ktp"),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, EarthyBrown)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PhotoCamera,
+                                contentDescription = null,
+                                tint = EarthyBrown,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Buka Kamera",
+                                color = EarthyBrown,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }

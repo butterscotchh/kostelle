@@ -15,4 +15,6 @@
 local.properties
 .env
 .env.local
+.aistudio/
+.build-outputs/
 

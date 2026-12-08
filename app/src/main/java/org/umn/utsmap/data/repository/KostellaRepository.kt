@@ -9,6 +9,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -50,6 +52,11 @@ enum class UserRole {
     NONE,
     TENANT,
     OWNER
+}
+
+fun isPendingApplicationStatus(status: String): Boolean {
+    return status.equals("Pending", ignoreCase = true) ||
+        status.equals("Menunggu ACC", ignoreCase = true)
 }
 
 data class UserSession(
@@ -239,20 +246,23 @@ object KostellaRepository {
 
             restorePersistedSession(repo)
             observeSupabaseSessionStatus(repo)
-            refreshPublicCatalogFromRemote()
+            if (!_userSession.value.isLoggedIn) {
+                refreshPublicCatalogFromRemote()
+            }
 
             ioScope.launch {
-                repo.allKos.collect { entities ->
-                    val maxEntityId = entities.maxOfOrNull { it.id } ?: 0
+                kotlinx.coroutines.flow.combine(repo.allKos, repo.allRoomUnits) { kosEntities, unitEntities ->
+                    val maxEntityId = kosEntities.maxOfOrNull { it.id } ?: 0
                     if (maxEntityId > highestKosId) {
                         highestKosId = maxEntityId
                     }
-                    _kosList.value = entities.map { it.toDomain() }
-                }
-            }
-            ioScope.launch {
-                repo.allRoomUnits.collect { units ->
-                    _roomUnits.value = units
+                    _roomUnits.value = unitEntities
+                    reconcileKosWithRoomUnits(
+                        kosList = kosEntities.map { it.toDomain() },
+                        roomUnits = unitEntities
+                    )
+                }.collect { reconciled ->
+                    _kosList.value = reconciled
                 }
             }
             ioScope.launch {
@@ -567,6 +577,29 @@ object KostellaRepository {
         }
     }
 
+    suspend fun resetPasswordDirect(email: String, newPassword: String): Result<String> {
+        val authRepo = authRepository
+            ?: return Result.failure(IllegalStateException("Layanan autentikasi belum siap."))
+        return authRepo.resetPasswordDirect(email, newPassword)
+    }
+
+    fun getActivePendingApplication(email: String? = null): RentalApplication? {
+        val targetEmail = (email ?: _userSession.value.email).trim().lowercase()
+        if (targetEmail.isBlank() || targetEmail == "belum masuk akun") return null
+        return _applications.value.firstOrNull { app ->
+            isPendingApplicationStatus(app.status) &&
+                app.email.trim().lowercase() == targetEmail
+        }
+    }
+
+    fun hasPendingApplication(email: String? = null): Boolean {
+        return getActivePendingApplication(email) != null
+    }
+
+    private fun shortUniqueSuffix(): String {
+        return java.util.UUID.randomUUID().toString().replace("-", "").take(6).uppercase()
+    }
+
     fun signOut() {
         pendingRentKosId = null
         _activeRole.value = UserRole.NONE
@@ -574,6 +607,28 @@ object KostellaRepository {
         ioScope.launch(dbWriteDispatcher) {
             authRepository?.signOut()
             localRepository?.clearActiveAccountSessions()
+        }
+    }
+
+    fun reconcileKosWithRoomUnits(
+        kosList: List<Kos>,
+        roomUnits: List<RoomUnitEntity>
+    ): List<Kos> {
+        if (roomUnits.isEmpty()) return kosList
+        val unitsByKos = roomUnits.filter { !it.isDeleted }.groupBy { it.kosId }
+        return kosList.map { kos ->
+            val activeUnits = unitsByKos[kos.id]
+            if (activeUnits.isNullOrEmpty()) {
+                kos
+            } else {
+                val actualTotal = activeUnits.size.coerceAtLeast(1)
+                val actualAvailable = activeUnits.count { !it.isOccupied }.coerceIn(0, actualTotal)
+                kos.copy(
+                    totalRooms = actualTotal,
+                    availableRooms = actualAvailable,
+                    category = "${kos.roomType} · $actualAvailable kamar"
+                )
+            }
         }
     }
 
@@ -585,7 +640,7 @@ object KostellaRepository {
         if (!invoiceId.isNullOrBlank()) {
             _invoices.value.find { it.invoiceId == invoiceId }?.let { return it }
         }
-        return _invoices.value.firstOrNull { it.status != "Lunas" }
+        return _invoices.value.firstOrNull { it.status != "Lunas" && it.status != "Dibatalkan" }
             ?: _invoices.value.firstOrNull()
             ?: DummyData.invoiceList.first()
     }
@@ -609,22 +664,42 @@ object KostellaRepository {
         }
     }
 
-    fun submitApplication(kosId: Int, form: ApplicationForm): RentalApplication {
-        val kos = getKosById(kosId)
-        var nextSeq = _applications.value.size + 1
-        val ym = DateTimeUtils.formatInvoiceYearMonth()
-        var appId = "APP-$ym-${nextSeq.toString().padStart(3, '0')}"
-        while (_applications.value.any { it.id == appId }) {
-            nextSeq++
-            appId = "APP-$ym-${nextSeq.toString().padStart(3, '0')}"
-        }
-        val roomNumber = when (kos.id) {
-            1 -> "A-${(7 + nextSeq).toString().padStart(2, '0')}"
-            2 -> "B-${nextSeq.toString().padStart(2, '0')}"
-            3 -> "C-${nextSeq.toString().padStart(2, '0')}"
-            else -> "D-${nextSeq.toString().padStart(2, '0')}"
-        }
+    fun submitApplication(kosId: Int, form: ApplicationForm): Result<RentalApplication> {
         val cleanEmail = form.email.trim().lowercase()
+        if (hasPendingApplication(cleanEmail) || hasPendingApplication()) {
+            return Result.failure(
+                IllegalStateException(
+                    "Anda masih memiliki pengajuan sewa berstatus Pending. Tunggu keputusan pemilik sebelum mengajukan sewa lagi."
+                )
+            )
+        }
+
+        val kos = getKosById(kosId)
+        val kosUnits = _roomUnits.value.filter { it.kosId == kos.id && !it.isDeleted }
+        val freeUnit = kosUnits
+            .filter { !it.isOccupied }
+            .minByOrNull { it.roomNumber }
+        if ((kosUnits.isNotEmpty() && freeUnit == null) || kos.availableRooms <= 0) {
+            return Result.failure(
+                IllegalStateException("Maaf, semua kamar di ${kos.name} sudah terisi.")
+            )
+        }
+
+        val ym = DateTimeUtils.formatInvoiceYearMonth()
+        var appId = "APP-$ym-${shortUniqueSuffix()}"
+        while (_applications.value.any { it.id == appId }) {
+            appId = "APP-$ym-${shortUniqueSuffix()}"
+        }
+
+        val prefix = when (kos.id) {
+            1 -> "A"
+            2 -> "B"
+            3 -> "C"
+            4 -> "D"
+            else -> "K${kos.id.toString().takeLast(3)}"
+        }
+        val fallbackIndex = (kos.totalRooms - kos.availableRooms + 1).coerceIn(1, kos.totalRooms.coerceAtLeast(1))
+        val roomNumber = freeUnit?.roomNumber ?: "$prefix-${fallbackIndex.toString().padStart(2, '0')}"
         val nowTimestamp = DateTimeUtils.formatCurrentTimestamp()
 
         val newApplication = RentalApplication(
@@ -640,7 +715,7 @@ object KostellaRepository {
             startDate = form.startDate,
             startDateIso = form.startDateIso,
             notes = form.notes.trim(),
-            status = "Menunggu ACC",
+            status = "Pending",
             invoiceId = "",
             submittedAt = nowTimestamp,
             ktpImageUri = form.ktpImageUri
@@ -652,7 +727,7 @@ object KostellaRepository {
             description = "${kos.name} (Kamar $roomNumber · ${form.rentalDuration}, mulai ${form.startDate}) menunggu konfirmasi pemilik.",
             timestamp = nowTimestamp,
             type = "STATUS",
-            statusBadge = "Menunggu ACC",
+            statusBadge = "Pending",
             isPaid = false,
             recipientEmail = cleanEmail
         )
@@ -679,18 +754,35 @@ object KostellaRepository {
                 triggerBackgroundSync()
             }
         }
-        return newApplication
+        return Result.success(newApplication)
     }
 
-    fun approveApplication(applicationId: String) {
-        val target = _applications.value.find { it.id == applicationId } ?: return
-        if (target.status == "Disetujui") return
+    fun approveApplication(applicationId: String): Result<Unit> {
+        val target = _applications.value.find { it.id == applicationId }
+            ?: return Result.failure(IllegalStateException("Pengajuan tidak ditemukan."))
+        if (target.status == "Disetujui") return Result.success(Unit)
+        if (!isPendingApplicationStatus(target.status)) {
+            return Result.failure(IllegalStateException("Pengajuan ini sudah berstatus ${target.status}."))
+        }
 
         val kos = getKosById(target.kosId)
+        val activeUnits = _roomUnits.value.filter { it.kosId == kos.id && !it.isDeleted }
+        val requestedUnit = activeUnits.find { it.roomNumber.equals(target.roomNumber, ignoreCase = true) }
+        val resolvedUnit = when {
+            requestedUnit != null && !requestedUnit.isOccupied -> requestedUnit
+            activeUnits.isNotEmpty() -> activeUnits.filter { !it.isOccupied }.minByOrNull { it.roomNumber }
+            else -> null
+        }
+
+        if ((activeUnits.isNotEmpty() && resolvedUnit == null) || (activeUnits.isEmpty() && kos.availableRooms <= 0)) {
+            return Result.failure(IllegalStateException("Tidak ada kamar kosong tersisa di ${kos.name}."))
+        }
+
+        val assignedRoomNumber = resolvedUnit?.roomNumber ?: target.roomNumber
         val months = parseDurationMonths(target.rentalDuration)
         val baseStartDate = DateTimeUtils.parseIsoDateOrToday(target.startDateIso)
         val cleanTenantEmail = target.email.trim().lowercase()
-        val roomCode = target.roomNumber.replace("-", "")
+        val roomCode = assignedRoomNumber.replace("-", "")
         val appCode = target.id.removePrefix("APP-").replace("-", "")
         val nowTimestamp = DateTimeUtils.formatCurrentTimestamp()
 
@@ -704,7 +796,7 @@ object KostellaRepository {
             Invoice(
                 invoiceId = invoiceId,
                 kosName = kos.name,
-                roomNumber = target.roomNumber,
+                roomNumber = assignedRoomNumber,
                 period = "Bulan $monthIdx/$months · $monthYear",
                 dueDate = dueFormatted,
                 rentAmount = kos.priceInt,
@@ -736,7 +828,7 @@ object KostellaRepository {
             NotificationItem(
                 id = firstInvoice.invoiceId,
                 title = "Pengajuan disetujui ($months tagihan bulanan)",
-                description = "${kos.name} (${target.roomNumber}): Bulan 1/$months (${formatRupiah(firstInvoice.totalAmount)}, jatuh tempo ${firstInvoice.dueDate})$remainderText",
+                description = "${kos.name} ($assignedRoomNumber): Bulan 1/$months (${formatRupiah(firstInvoice.totalAmount)}, jatuh tempo ${firstInvoice.dueDate})$remainderText",
                 timestamp = nowTimestamp,
                 type = "BILL",
                 statusBadge = "Belum Bayar",
@@ -754,17 +846,41 @@ object KostellaRepository {
             _notifications.update { listOf(createdNotif) + it }
         }
 
-        val updatedApp = target.copy(status = "Disetujui", invoiceId = firstInvoiceId)
+        val updatedApp = target.copy(
+            status = "Disetujui",
+            roomNumber = assignedRoomNumber,
+            invoiceId = firstInvoiceId
+        )
         _applications.update { list ->
             list.map { app -> if (app.id == applicationId) updatedApp else app }
+        }
+
+        val now = System.currentTimeMillis()
+        if (resolvedUnit != null) {
+            val occupiedUnit = resolvedUnit.copy(
+                isOccupied = true,
+                tenantName = target.fullName.trim(),
+                updatedAt = now
+            )
+            _roomUnits.update { units ->
+                units.map { if (it.uuid == occupiedUnit.uuid) occupiedUnit else it }
+            }
+        }
+
+        val occupiedForKos = if (activeUnits.isNotEmpty()) {
+            _roomUnits.value.count { it.kosId == kos.id && !it.isDeleted && it.isOccupied }
+        } else {
+            (kos.totalRooms - kos.availableRooms + 1).coerceIn(1, kos.totalRooms.coerceAtLeast(1))
         }
 
         var updatedKos: Kos? = null
         _kosList.update { list ->
             list.map { k ->
-                if (k.id == kos.id && k.availableRooms > 0) {
-                    val updatedAvail = k.availableRooms - 1
+                if (k.id == kos.id) {
+                    val safeTotal = k.totalRooms.coerceAtLeast(occupiedForKos).coerceAtLeast(1)
+                    val updatedAvail = (safeTotal - occupiedForKos).coerceIn(0, safeTotal)
                     k.copy(
+                        totalRooms = safeTotal,
                         availableRooms = updatedAvail,
                         category = "${k.roomType} · $updatedAvail kamar"
                     ).also { updatedKos = it }
@@ -783,7 +899,7 @@ object KostellaRepository {
                 repo.upsertApplication(updatedApp.toEntity(syncStatus = SyncStatus.PENDING_UPDATE))
                 repo.assignOccupantToRoom(
                     kosId = target.kosId,
-                    roomNumber = target.roomNumber,
+                    roomNumber = assignedRoomNumber,
                     tenantName = target.fullName
                 )
                 updatedKos?.let {
@@ -796,14 +912,16 @@ object KostellaRepository {
             KostellaNotificationHelper.showApplicationStatusNotification(
                 context = ctx,
                 title = "Pengajuan Sewa Disetujui",
-                message = "${kos.name} (${target.roomNumber}) disetujui untuk ${target.fullName} · $months tagihan diterbitkan.",
+                message = "${kos.name} ($assignedRoomNumber) disetujui untuk ${target.fullName} · $months tagihan diterbitkan.",
                 idKey = target.id
             )
         }
+        return Result.success(Unit)
     }
 
     fun updateRoomOccupant(roomUnitUuid: String, isOccupied: Boolean, tenantName: String) {
         val currentRoom = _roomUnits.value.find { it.uuid == roomUnitUuid } ?: return
+        val previousTenantName = currentRoom.tenantName.trim()
         val cleanName = if (isOccupied) tenantName.trim().ifBlank { "Penghuni ${currentRoom.roomNumber}" } else ""
         val updatedRoom = currentRoom.copy(
             isOccupied = isOccupied,
@@ -814,7 +932,7 @@ object KostellaRepository {
             list.map { if (it.uuid == roomUnitUuid) updatedRoom else it }
         }
 
-        val occupiedForKos = _roomUnits.value.count { it.kosId == currentRoom.kosId && it.isOccupied }
+        val occupiedForKos = _roomUnits.value.count { it.kosId == currentRoom.kosId && !it.isDeleted && it.isOccupied }
         var updatedKos: Kos? = null
         _kosList.update { list ->
             list.map { kos ->
@@ -832,11 +950,88 @@ object KostellaRepository {
             }
         }
 
+        val cancelledApps = if (!isOccupied) {
+            _applications.value.filter { app ->
+                app.kosId == currentRoom.kosId &&
+                    app.status == "Disetujui" &&
+                    (
+                        app.roomNumber.equals(currentRoom.roomNumber, ignoreCase = true) ||
+                            (previousTenantName.isNotBlank() &&
+                                !previousTenantName.startsWith("Penghuni ") &&
+                                app.fullName.equals(previousTenantName, ignoreCase = true))
+                        )
+            }.map { it.copy(status = "Dibatalkan") }
+        } else {
+            emptyList()
+        }
+
+        if (cancelledApps.isNotEmpty()) {
+            val cancelledAppMap = cancelledApps.associateBy { it.id }
+            _applications.update { list ->
+                list.map { app -> cancelledAppMap[app.id] ?: app }
+            }
+        }
+
+        val cancelledAppIds = cancelledApps.map { it.id }.toSet()
+        val cancelledEmails = cancelledApps.map { it.email.trim().lowercase() }.filter { it.isNotBlank() }.toSet()
+        val cancelledInvoices = if (!isOccupied && (cancelledApps.isNotEmpty() || previousTenantName.isNotBlank())) {
+            _invoices.value.filter { inv ->
+                inv.kosId == currentRoom.kosId &&
+                    inv.status != "Lunas" &&
+                    inv.status != "Dibatalkan" &&
+                    (
+                        (inv.applicationId.isNotBlank() && inv.applicationId in cancelledAppIds) ||
+                            (inv.roomNumber.equals(currentRoom.roomNumber, ignoreCase = true) &&
+                                (
+                                    cancelledEmails.isEmpty() ||
+                                        inv.tenantEmail.trim().lowercase() in cancelledEmails ||
+                                        (previousTenantName.isNotBlank() &&
+                                            inv.tenantName.equals(previousTenantName, ignoreCase = true))
+                                    ))
+                        )
+            }.map { it.copy(status = "Dibatalkan") }
+        } else {
+            emptyList()
+        }
+
+        if (cancelledInvoices.isNotEmpty()) {
+            val cancelledInvMap = cancelledInvoices.associateBy { it.invoiceId }
+            _invoices.update { list ->
+                list.map { inv -> cancelledInvMap[inv.invoiceId] ?: inv }
+            }
+        }
+
+        val nowTimestamp = DateTimeUtils.formatCurrentTimestamp()
+        val cancelNotifs = cancelledApps.map { app ->
+            NotificationItem(
+                id = "NOTIF-${app.id}-CANCEL-${shortUniqueSuffix()}",
+                title = "Hunian Dibatalkan",
+                description = "${app.kosName} (Kamar ${currentRoom.roomNumber}) telah dikosongkan dan dibatalkan oleh pemilik.",
+                timestamp = nowTimestamp,
+                type = "STATUS",
+                statusBadge = "Dibatalkan",
+                isPaid = false,
+                recipientEmail = app.email.trim().lowercase()
+            )
+        }
+        if (cancelNotifs.isNotEmpty()) {
+            _notifications.update { cancelNotifs + it }
+        }
+
         localRepository?.let { repo ->
             ioScope.launch(dbWriteDispatcher) {
                 repo.updateRoomOccupant(roomUnitUuid, isOccupied, cleanName)
                 updatedKos?.let {
                     repo.upsertKos(it.toEntity(syncStatus = SyncStatus.PENDING_UPDATE))
+                }
+                cancelledApps.forEach { app ->
+                    repo.upsertApplication(app.toEntity(syncStatus = SyncStatus.PENDING_UPDATE))
+                }
+                if (cancelledInvoices.isNotEmpty()) {
+                    repo.upsertInvoices(cancelledInvoices.map { it.toEntity(syncStatus = SyncStatus.PENDING_UPDATE) })
+                }
+                cancelNotifs.forEach { notif ->
+                    repo.upsertNotification(notif.toEntity(syncStatus = SyncStatus.PENDING_CREATE))
                 }
                 triggerBackgroundSync()
             }
@@ -884,6 +1079,58 @@ object KostellaRepository {
         }
     }
 
+    fun cancelPendingApplicationByTenant(applicationId: String): Result<Unit> {
+        val target = _applications.value.find { it.id == applicationId }
+            ?: return Result.failure(IllegalStateException("Pengajuan sewa tidak ditemukan."))
+        if (!isPendingApplicationStatus(target.status)) {
+            return Result.failure(IllegalStateException("Hanya pengajuan berstatus Pending yang dapat dibatalkan."))
+        }
+
+        val updatedApp = target.copy(status = "Dibatalkan")
+        _applications.update { list ->
+            list.map { app -> if (app.id == applicationId) updatedApp else app }
+        }
+
+        val submitNotifId = "NOTIF-${target.id}-SUBMIT"
+        var updatedSubmitNotif: NotificationItem? = null
+        val cancelNotif = NotificationItem(
+            id = "NOTIF-${target.id}-TENANT_CANCEL",
+            title = "Pengajuan sewa dibatalkan",
+            description = "${target.kosName} (Kamar ${target.roomNumber}) telah Anda batalkan.",
+            timestamp = DateTimeUtils.formatCurrentTimestamp(),
+            type = "STATUS",
+            statusBadge = "Dibatalkan",
+            isPaid = false,
+            recipientEmail = target.email.trim().lowercase()
+        )
+        _notifications.update { list ->
+            val mapped = list.map { notif ->
+                if (notif.id == submitNotifId) {
+                    notif.copy(statusBadge = "Dibatalkan").also { updatedSubmitNotif = it }
+                } else {
+                    notif
+                }
+            }
+            if (mapped.any { it.id == cancelNotif.id }) {
+                mapped
+            } else {
+                listOf(cancelNotif) + mapped
+            }
+        }
+
+        localRepository?.let { repo ->
+            ioScope.launch(dbWriteDispatcher) {
+                repo.upsertApplication(updatedApp.toEntity(syncStatus = SyncStatus.PENDING_UPDATE))
+                updatedSubmitNotif?.let {
+                    repo.upsertNotification(it.toEntity(syncStatus = SyncStatus.PENDING_UPDATE))
+                }
+                repo.upsertNotification(cancelNotif.toEntity(syncStatus = SyncStatus.PENDING_CREATE))
+                triggerBackgroundSync()
+            }
+        }
+        return Result.success(Unit)
+    }
+
     fun addOrUpdateKos(
         editingId: Int?,
         name: String,
@@ -907,8 +1154,14 @@ object KostellaRepository {
         val categoryLabel = "$roomType · $safeAvail kamar"
 
         if (editingId == null) {
-            val newId = maxOf(highestKosId, _kosList.value.maxOfOrNull { it.id } ?: 0) + 1
-            highestKosId = newId
+            val maxLocal = maxOf(highestKosId, _kosList.value.maxOfOrNull { it.id } ?: 0)
+            val timeBasedId = ((System.currentTimeMillis() / 100L) % 900_000_000L).toInt() +
+                kotlin.random.Random.nextInt(10_000, 99_999)
+            var newId = maxOf(maxLocal + 1, timeBasedId)
+            while (_kosList.value.any { it.id == newId }) {
+                newId++
+            }
+            highestKosId = maxOf(highestKosId, newId)
             val imageKey = when ((newId - 1).mod(4)) {
                 0 -> "kos1"
                 1 -> "kos2"
@@ -940,8 +1193,15 @@ object KostellaRepository {
             _kosList.update { listOf(newKos) + it }
             localRepository?.let { repo ->
                 ioScope.launch(dbWriteDispatcher) {
-                    repo.upsertKos(newKos.toEntity(syncStatus = SyncStatus.PENDING_CREATE))
-                    repo.replaceRoomUnitsForKos(newKos.id, safeTotal, safeAvail)
+                    val actualAvail = repo.replaceRoomUnitsForKos(newKos.id, safeTotal, safeAvail)
+                    val syncedKos = newKos.copy(
+                        availableRooms = actualAvail,
+                        category = "$roomType · $actualAvail kamar"
+                    )
+                    if (actualAvail != newKos.availableRooms) {
+                        _kosList.update { items -> items.map { if (it.id == syncedKos.id) syncedKos else it } }
+                    }
+                    repo.upsertKos(syncedKos.toEntity(syncStatus = SyncStatus.PENDING_CREATE))
                     triggerBackgroundSync()
                 }
             }
@@ -976,8 +1236,15 @@ object KostellaRepository {
             val target = updatedKos ?: return
             localRepository?.let { repo ->
                 ioScope.launch(dbWriteDispatcher) {
-                    repo.upsertKos(target.toEntity(syncStatus = SyncStatus.PENDING_UPDATE))
-                    repo.replaceRoomUnitsForKos(target.id, safeTotal, safeAvail)
+                    val actualAvail = repo.replaceRoomUnitsForKos(target.id, safeTotal, safeAvail)
+                    val syncedKos = target.copy(
+                        availableRooms = actualAvail,
+                        category = "$roomType · $actualAvail kamar"
+                    )
+                    if (actualAvail != target.availableRooms) {
+                        _kosList.update { items -> items.map { if (it.id == syncedKos.id) syncedKos else it } }
+                    }
+                    repo.upsertKos(syncedKos.toEntity(syncStatus = SyncStatus.PENDING_UPDATE))
                     triggerBackgroundSync()
                 }
             }
@@ -986,9 +1253,27 @@ object KostellaRepository {
 
     fun deleteKos(kosId: Int) {
         _kosList.update { list -> list.filterNot { it.id == kosId } }
+        val affectedApps = _applications.value.filter {
+            it.kosId == kosId && (it.status == "Disetujui" || isPendingApplicationStatus(it.status))
+        }.map { it.copy(status = "Dibatalkan") }
+        if (affectedApps.isNotEmpty()) {
+            val map = affectedApps.associateBy { it.id }
+            _applications.update { list -> list.map { map[it.id] ?: it } }
+        }
+        val affectedInvoices = _invoices.value.filter {
+            it.kosId == kosId && it.status != "Lunas" && it.status != "Dibatalkan"
+        }.map { it.copy(status = "Dibatalkan") }
+        if (affectedInvoices.isNotEmpty()) {
+            val map = affectedInvoices.associateBy { it.invoiceId }
+            _invoices.update { list -> list.map { map[it.invoiceId] ?: it } }
+        }
         localRepository?.let { repo ->
             ioScope.launch(dbWriteDispatcher) {
                 repo.softDeleteKos(kosId)
+                affectedApps.forEach { repo.upsertApplication(it.toEntity(syncStatus = SyncStatus.PENDING_UPDATE)) }
+                if (affectedInvoices.isNotEmpty()) {
+                    repo.upsertInvoices(affectedInvoices.map { it.toEntity(syncStatus = SyncStatus.PENDING_UPDATE) })
+                }
                 triggerBackgroundSync()
             }
         }
@@ -1006,17 +1291,18 @@ object KostellaRepository {
         laundryFee: Int
     ): Invoice {
         val kos = getKosById(kosId)
-        var seq = _invoices.value.size + 1
         val ym = DateTimeUtils.formatInvoiceYearMonth()
         val roomCode = roomNumber.trim().uppercase().replace("-", "").ifBlank { "A01" }
-        var invoiceId = "INV-$ym-$roomCode-$seq"
+        var invoiceId = "INV-$ym-$roomCode-${shortUniqueSuffix()}"
         while (_invoices.value.any { it.invoiceId == invoiceId }) {
-            seq++
-            invoiceId = "INV-$ym-$roomCode-$seq"
+            invoiceId = "INV-$ym-$roomCode-${shortUniqueSuffix()}"
         }
+        val vaSuffix = kotlin.random.Random.nextInt(10, 99)
         val total = rentAmount + electricityFee + waterFee + laundryFee
         val cleanTenantName = tenantName.trim().ifBlank { "Penghuni Kos" }
         val matchedApp = _applications.value.firstOrNull {
+            it.kosId == kosId && it.status == "Disetujui" && it.fullName.equals(cleanTenantName, ignoreCase = true)
+        } ?: _applications.value.firstOrNull {
             it.kosId == kosId && it.fullName.equals(cleanTenantName, ignoreCase = true)
         } ?: _applications.value.firstOrNull {
             it.fullName.equals(cleanTenantName, ignoreCase = true)
@@ -1040,7 +1326,7 @@ object KostellaRepository {
             laundryFee = laundryFee,
             totalAmount = total,
             status = "Belum dibayar",
-            vaNumber = "8808 0123 4567 90${seq.toString().padStart(2, '0')}",
+            vaNumber = "8808 0123 4567 90$vaSuffix",
             kosId = kos.id,
             tenantName = cleanTenantName,
             tenantEmail = matchedAccountEmail.trim().lowercase(),
@@ -1082,24 +1368,82 @@ object KostellaRepository {
         return newInvoice
     }
 
-    fun markInvoicePaid(invoiceId: String, paymentMethod: String, paymentProofUri: String = "") {
+    fun submitInvoicePayment(invoiceId: String, paymentMethod: String, paymentProofUri: String = "") {
         val targetInvoice = _invoices.value.find { it.invoiceId == invoiceId } ?: return
-        if (targetInvoice.status == "Lunas") return
+        if (targetInvoice.status == "Lunas" ||
+            targetInvoice.status == "Menunggu Verifikasi" ||
+            targetInvoice.status == "Dibatalkan"
+        ) {
+            return
+        }
 
         val nowTimestamp = DateTimeUtils.formatCurrentTimestamp()
         val resolvedProof = paymentProofUri.ifBlank { targetInvoice.paymentProofUri }
-        val paidInvoice = targetInvoice.copy(
-            status = "Lunas",
+        val submittedInvoice = targetInvoice.copy(
+            status = "Menunggu Verifikasi",
             paymentProofUri = resolvedProof
         )
+        _invoices.update { list ->
+            list.map { inv -> if (inv.invoiceId == invoiceId) submittedInvoice else inv }
+        }
+
+        val submitNotification = NotificationItem(
+            id = "$invoiceId-VERIFY-${shortUniqueSuffix()}",
+            title = "Bukti pembayaran dikirim",
+            description = "$invoiceId (${targetInvoice.kosName}) - ${formatRupiah(targetInvoice.totalAmount)} via $paymentMethod menunggu verifikasi pemilik.",
+            timestamp = nowTimestamp,
+            type = "PAYMENT",
+            statusBadge = "Menunggu Verifikasi",
+            isPaid = false,
+            recipientEmail = targetInvoice.tenantEmail
+        )
+
+        val updatedNotifications = mutableListOf<NotificationItem>()
+        _notifications.update { list ->
+            val mapped = list.map { notif ->
+                if (notif.id == invoiceId && !notif.isPaid) {
+                    notif.copy(statusBadge = "Menunggu Verifikasi").also { updatedNotifications += it }
+                } else {
+                    notif
+                }
+            }
+            listOf(submitNotification) + mapped
+        }
+
+        localRepository?.let { repo ->
+            ioScope.launch(dbWriteDispatcher) {
+                repo.upsertInvoice(submittedInvoice.toEntity(syncStatus = SyncStatus.PENDING_UPDATE))
+                repo.upsertNotification(submitNotification.toEntity(syncStatus = SyncStatus.PENDING_CREATE))
+                updatedNotifications.forEach {
+                    repo.upsertNotification(it.toEntity(syncStatus = SyncStatus.PENDING_UPDATE))
+                }
+                triggerBackgroundSync()
+            }
+        }
+        appContext?.let { ctx ->
+            KostellaNotificationHelper.showBillingNotification(
+                context = ctx,
+                title = "Menunggu Verifikasi Pemilik",
+                message = "$invoiceId (${targetInvoice.kosName}) sudah dikirim dan menunggu konfirmasi pemilik.",
+                idKey = "$invoiceId-VERIFY"
+            )
+        }
+    }
+
+    fun verifyInvoicePaidByOwner(invoiceId: String) {
+        val targetInvoice = _invoices.value.find { it.invoiceId == invoiceId } ?: return
+        if (targetInvoice.status == "Lunas" || targetInvoice.status == "Dibatalkan") return
+
+        val nowTimestamp = DateTimeUtils.formatCurrentTimestamp()
+        val paidInvoice = targetInvoice.copy(status = "Lunas")
         _invoices.update { list ->
             list.map { inv -> if (inv.invoiceId == invoiceId) paidInvoice else inv }
         }
 
         val paidNotification = NotificationItem(
-            id = "$invoiceId-PAID",
-            title = "Pembayaran ${targetInvoice.period} berhasil",
-            description = "$invoiceId (${targetInvoice.kosName}) - ${formatRupiah(targetInvoice.totalAmount)} diterima melalui $paymentMethod",
+            id = "$invoiceId-PAID-${shortUniqueSuffix()}",
+            title = "Pembayaran ${targetInvoice.period} lunas",
+            description = "$invoiceId (${targetInvoice.kosName}) - ${formatRupiah(targetInvoice.totalAmount)} telah diverifikasi lunas oleh pemilik.",
             timestamp = nowTimestamp,
             type = "PAYMENT",
             statusBadge = "Lunas",
@@ -1107,29 +1451,33 @@ object KostellaRepository {
             recipientEmail = targetInvoice.tenantEmail
         )
 
+        val updatedNotifications = mutableListOf<NotificationItem>()
         _notifications.update { list ->
-            val updated = list.map { notif ->
-                if (notif.id == invoiceId && !notif.isPaid) {
-                    notif.copy(statusBadge = "Lunas", isPaid = true)
+            val mapped = list.map { notif ->
+                if ((notif.id == invoiceId || notif.id.startsWith("$invoiceId-VERIFY")) && !notif.isPaid) {
+                    notif.copy(statusBadge = "Lunas", isPaid = true).also { updatedNotifications += it }
                 } else {
                     notif
                 }
             }
-            listOf(paidNotification) + updated
+            listOf(paidNotification) + mapped
         }
 
         localRepository?.let { repo ->
             ioScope.launch(dbWriteDispatcher) {
                 repo.upsertInvoice(paidInvoice.toEntity(syncStatus = SyncStatus.PENDING_UPDATE))
                 repo.upsertNotification(paidNotification.toEntity(syncStatus = SyncStatus.PENDING_CREATE))
+                updatedNotifications.forEach {
+                    repo.upsertNotification(it.toEntity(syncStatus = SyncStatus.PENDING_UPDATE))
+                }
                 triggerBackgroundSync()
             }
         }
         appContext?.let { ctx ->
             KostellaNotificationHelper.showBillingNotification(
                 context = ctx,
-                title = "Pembayaran Berhasil",
-                message = "$invoiceId (${targetInvoice.kosName}) telah lunas melalui $paymentMethod.",
+                title = "Pembayaran Dikonfirmasi Lunas",
+                message = "$invoiceId (${targetInvoice.kosName}) telah diverifikasi lunas oleh pemilik.",
                 idKey = "$invoiceId-PAID"
             )
         }
@@ -1259,7 +1607,12 @@ object KostellaRepository {
 
                 val pendingUnits = repo.getPendingSyncRoomUnits()
                 if (pendingUnits.isNotEmpty()) {
-                    remote.upsertRoomUnits(pendingUnits.map { it.toRemoteDto() })
+                    val touchedKosIds = pendingUnits.map { it.kosId }.distinct()
+                    val unitsToUpload = (pendingUnits + touchedKosIds.flatMap { repo.getRoomUnitsByKosOnce(it) })
+                        .associateBy { it.uuid }
+                        .values
+                        .toList()
+                    remote.upsertRoomUnits(unitsToUpload.map { it.toRemoteDto() })
                         .onSuccess {
                             pendingUnits.forEach { repo.markRoomUnitSynced(it.uuid) }
                         }
@@ -1306,68 +1659,77 @@ object KostellaRepository {
                 firstError = IllegalStateException("Sesi login server belum aktif. Silakan keluar lalu masuk ulang dengan email & kata sandi.")
             }
 
-            remote.fetchAllKos()
-                .onSuccess { list -> repo.mergeRemoteKos(list.map { it.toLocalEntity() }) }
-                .onFailure { if (firstError == null) firstError = it }
+            coroutineScope {
+                val kosDeferred = async { remote.fetchAllKos() }
+                val unitsDeferred = async { remote.fetchRoomUnits() }
+                val appsDeferred = if (userId != null) async { remote.fetchApplications() } else null
+                val invoicesDeferred = if (userId != null) async { remote.fetchInvoices() } else null
+                val notifsDeferred = if (userId != null) async { remote.fetchNotifications() } else null
 
-            remote.fetchRoomUnits()
-                .onSuccess { list -> repo.mergeRemoteRoomUnits(list.map { it.toLocalEntity() }) }
-                .onFailure { if (firstError == null) firstError = it }
+                kosDeferred.await()
+                    .onSuccess { list -> repo.mergeRemoteKos(list.map { it.toLocalEntity() }) }
+                    .onFailure { if (firstError == null) firstError = it }
 
-            if (userId != null) {
-                val prevApprovedIds = _applications.value
-                    .filter { it.status == "Disetujui" }
-                    .map { it.id }
-                    .toSet()
-                val prevInvoiceIds = _invoices.value.map { it.invoiceId }.toSet()
+                unitsDeferred.await()
+                    .onSuccess { list -> repo.mergeRemoteRoomUnits(list.map { it.toLocalEntity() }) }
+                    .onFailure { if (firstError == null) firstError = it }
 
-                remote.fetchApplications()
-                    .onSuccess { list ->
-                        val entities = list.map { it.toLocalEntity() }
-                        repo.mergeRemoteApplications(entities)
-                        val activeEmail = _userSession.value.email.trim().lowercase()
-                        entities.filter {
-                            it.status == "Disetujui" &&
-                                it.id !in prevApprovedIds &&
-                                (activeEmail.isBlank() || it.email.equals(activeEmail, ignoreCase = true))
-                        }.forEach { newlyApproved ->
-                            appContext?.let { ctx ->
-                                KostellaNotificationHelper.showApplicationStatusNotification(
-                                    context = ctx,
-                                    title = "Pengajuan Disetujui",
-                                    message = "${newlyApproved.kosName} (${newlyApproved.roomNumber}) telah disetujui pemilik.",
-                                    idKey = newlyApproved.id
-                                )
+                if (userId != null) {
+                    val prevApprovedIds = _applications.value
+                        .filter { it.status == "Disetujui" }
+                        .map { it.id }
+                        .toSet()
+                    val prevInvoiceIds = _invoices.value.map { it.invoiceId }.toSet()
+
+                    appsDeferred?.await()
+                        ?.onSuccess { list ->
+                            val entities = list.map { it.toLocalEntity() }
+                            repo.mergeRemoteApplications(entities)
+                            val activeEmail = _userSession.value.email.trim().lowercase()
+                            entities.filter {
+                                it.status == "Disetujui" &&
+                                    it.id !in prevApprovedIds &&
+                                    (activeEmail.isBlank() || it.email.equals(activeEmail, ignoreCase = true))
+                            }.forEach { newlyApproved ->
+                                appContext?.let { ctx ->
+                                    KostellaNotificationHelper.showApplicationStatusNotification(
+                                        context = ctx,
+                                        title = "Pengajuan Disetujui",
+                                        message = "${newlyApproved.kosName} (${newlyApproved.roomNumber}) telah disetujui pemilik.",
+                                        idKey = newlyApproved.id
+                                    )
+                                }
                             }
                         }
-                    }
-                    .onFailure { if (firstError == null) firstError = it }
+                        ?.onFailure { if (firstError == null) firstError = it }
 
-                remote.fetchInvoices()
-                    .onSuccess { list ->
-                        val entities = list.map { it.toLocalEntity() }
-                        repo.mergeRemoteInvoices(entities)
-                        val activeEmail = _userSession.value.email.trim().lowercase()
-                        entities.filter {
-                            it.status != "Lunas" &&
-                                it.invoiceId !in prevInvoiceIds &&
-                                (activeEmail.isBlank() || it.tenantEmail.equals(activeEmail, ignoreCase = true))
-                        }.forEach { newBill ->
-                            appContext?.let { ctx ->
-                                KostellaNotificationHelper.showBillingNotification(
-                                    context = ctx,
-                                    title = "Tagihan Baru · ${newBill.kosName}",
-                                    message = "${newBill.invoiceId} (${newBill.period}) jatuh tempo ${newBill.dueDate}.",
-                                    idKey = newBill.invoiceId
-                                )
+                    invoicesDeferred?.await()
+                        ?.onSuccess { list ->
+                            val entities = list.map { it.toLocalEntity() }
+                            repo.mergeRemoteInvoices(entities)
+                            val activeEmail = _userSession.value.email.trim().lowercase()
+                            entities.filter {
+                                it.status != "Lunas" &&
+                                    it.status != "Dibatalkan" &&
+                                    it.invoiceId !in prevInvoiceIds &&
+                                    (activeEmail.isBlank() || it.tenantEmail.equals(activeEmail, ignoreCase = true))
+                            }.forEach { newBill ->
+                                appContext?.let { ctx ->
+                                    KostellaNotificationHelper.showBillingNotification(
+                                        context = ctx,
+                                        title = "Tagihan Baru · ${newBill.kosName}",
+                                        message = "${newBill.invoiceId} (${newBill.period}) jatuh tempo ${newBill.dueDate}.",
+                                        idKey = newBill.invoiceId
+                                    )
+                                }
                             }
                         }
-                    }
-                    .onFailure { if (firstError == null) firstError = it }
+                        ?.onFailure { if (firstError == null) firstError = it }
 
-                remote.fetchNotifications()
-                    .onSuccess { list -> repo.mergeRemoteNotifications(list.map { it.toLocalEntity() }) }
-                    .onFailure { if (firstError == null) firstError = it }
+                    notifsDeferred?.await()
+                        ?.onSuccess { list -> repo.mergeRemoteNotifications(list.map { it.toLocalEntity() }) }
+                        ?.onFailure { if (firstError == null) firstError = it }
+                }
             }
 
             val now = System.currentTimeMillis()

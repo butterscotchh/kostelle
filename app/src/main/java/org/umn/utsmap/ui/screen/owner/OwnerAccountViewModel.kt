@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import org.umn.utsmap.data.repository.KostellaRepository
+import org.umn.utsmap.data.repository.isPendingApplicationStatus
 
 data class OwnerAccountUiState(
     val ownerName: String = "Pemilik Kos",
@@ -41,7 +42,7 @@ class OwnerAccountViewModel : ViewModel() {
             profileImageUri = session.profileImageUri,
             totalProperties = kosList.size,
             totalRooms = kosList.sumOf { it.totalRooms },
-            pendingApplications = apps.count { it.status == "Menunggu ACC" },
+            pendingApplications = apps.count { isPendingApplicationStatus(it.status) },
             totalRevenue = invoices.filter { it.status == "Lunas" }.sumOf { it.totalAmount }
         )
     }.stateIn(

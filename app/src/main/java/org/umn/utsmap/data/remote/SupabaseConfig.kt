@@ -6,9 +6,10 @@ import io.github.jan.supabase.createSupabaseClient
 import io.github.jan.supabase.postgrest.Postgrest
 import io.github.jan.supabase.serializer.KotlinXSerializer
 import io.github.jan.supabase.storage.Storage
-import io.ktor.client.engine.android.Android
+import io.ktor.client.engine.okhttp.OkHttp
 import kotlinx.serialization.json.Json
 import org.umn.utsmap.BuildConfig
+import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.seconds
 
 object SupabaseConfig {
@@ -42,9 +43,13 @@ object SupabaseConfig {
                 ) {
                     defaultSerializer = KotlinXSerializer(jsonConfig)
                     requestTimeout = 30.seconds
-                    httpEngine = Android.create {
-                        connectTimeout = 30_000
-                        socketTimeout = 30_000
+                    httpEngine = OkHttp.create {
+                        config {
+                            retryOnConnectionFailure(true)
+                            connectTimeout(20, TimeUnit.SECONDS)
+                            readTimeout(30, TimeUnit.SECONDS)
+                            writeTimeout(30, TimeUnit.SECONDS)
+                        }
                     }
                     install(Auth) {
                         autoLoadFromStorage = true

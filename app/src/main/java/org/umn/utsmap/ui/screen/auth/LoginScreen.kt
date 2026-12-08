@@ -23,12 +23,14 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -63,6 +65,10 @@ fun LoginScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var password by remember { mutableStateOf("") }
+    var showForgotPasswordSheet by remember { mutableStateOf(false) }
+    var resetEmail by remember { mutableStateOf("") }
+    var resetNewPassword by remember { mutableStateOf("") }
+    var resetConfirmPassword by remember { mutableStateOf("") }
     val isOwner = state.role == UserRole.OWNER
 
     Scaffold(
@@ -154,7 +160,28 @@ fun LoginScreen(
                     modifier = Modifier.testTag("login_password_input")
                 )
 
-                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(
+                        onClick = {
+                            resetEmail = state.email
+                            resetNewPassword = ""
+                            resetConfirmPassword = ""
+                            viewModel.clearResetError()
+                            showForgotPasswordSheet = true
+                        },
+                        modifier = Modifier.testTag("btn_forgot_password")
+                    ) {
+                        Text(
+                            text = "Lupa Kata Sandi?",
+                            color = EarthyBrown,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp
+                        )
+                    }
+                }
 
                 Button(
                     onClick = {
@@ -210,6 +237,112 @@ fun LoginScreen(
                     ) {
                         Text("Daftar di sini", color = EarthyBrown, fontWeight = FontWeight.Bold)
                     }
+                }
+            }
+        }
+    }
+
+    if (showForgotPasswordSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = {
+                if (!state.isResettingPassword) {
+                    showForgotPasswordSheet = false
+                }
+            },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text(
+                    text = "Atur Ulang Kata Sandi",
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = EarthyBrownDark
+                )
+                Text(
+                    text = "Masukkan email akun Anda dan tentukan kata sandi baru secara langsung.",
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                state.resetPasswordError?.let { MessageBanner(message = it, isError = true) }
+
+                EmailTextField(
+                    value = resetEmail,
+                    onValueChange = {
+                        resetEmail = it
+                        viewModel.clearResetError()
+                    },
+                    modifier = Modifier.testTag("reset_email_input")
+                )
+
+                PasswordTextField(
+                    value = resetNewPassword,
+                    onValueChange = {
+                        resetNewPassword = it
+                        viewModel.clearResetError()
+                    },
+                    label = "Kata Sandi Baru",
+                    modifier = Modifier.testTag("reset_new_password_input")
+                )
+
+                PasswordTextField(
+                    value = resetConfirmPassword,
+                    onValueChange = {
+                        resetConfirmPassword = it
+                        viewModel.clearResetError()
+                    },
+                    label = "Konfirmasi Kata Sandi Baru",
+                    modifier = Modifier.testTag("reset_confirm_password_input")
+                )
+
+                Button(
+                    onClick = {
+                        viewModel.resetPasswordDirect(
+                            email = resetEmail,
+                            newPassword = resetNewPassword,
+                            confirmPassword = resetConfirmPassword
+                        ) {
+                            password = ""
+                            resetNewPassword = ""
+                            resetConfirmPassword = ""
+                            showForgotPasswordSheet = false
+                        }
+                    },
+                    enabled = !state.isResettingPassword,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .testTag("btn_reset_password_submit"),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = EarthyBrown)
+                ) {
+                    if (state.isResettingPassword) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            color = Color.White,
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text("Menyimpan...", fontWeight = FontWeight.Bold, color = Color.White)
+                    } else {
+                        Text("Simpan Kata Sandi Baru", fontWeight = FontWeight.Bold, color = Color.White)
+                    }
+                }
+
+                TextButton(
+                    onClick = { showForgotPasswordSheet = false },
+                    enabled = !state.isResettingPassword,
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                ) {
+                    Text("Batal", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }

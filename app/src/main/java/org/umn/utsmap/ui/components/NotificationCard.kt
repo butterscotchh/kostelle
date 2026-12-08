@@ -29,6 +29,7 @@ import org.umn.utsmap.ui.theme.EarthyBrown
 import org.umn.utsmap.ui.theme.MutedGreen
 import org.umn.utsmap.ui.theme.MutedGreenDark
 import org.umn.utsmap.ui.theme.OutlineBorder
+import org.umn.utsmap.ui.theme.TerracottaError
 import org.umn.utsmap.ui.theme.TextSecondary
 import org.umn.utsmap.ui.theme.WarmOchre
 import org.umn.utsmap.ui.theme.WarmOchreDark
@@ -39,6 +40,8 @@ fun NotificationCard(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null
 ) {
+    val isCancelledOrRejected = item.statusBadge.equals("Dibatalkan", ignoreCase = true) ||
+        item.statusBadge.equals("Ditolak", ignoreCase = true)
     Card(
         modifier = modifier
             .fillMaxWidth()
@@ -57,7 +60,11 @@ fun NotificationCard(
             Icon(
                 imageVector = if (item.isPaid) Icons.Default.CheckCircle else Icons.Default.Notifications,
                 contentDescription = null,
-                tint = if (item.isPaid) MutedGreen else EarthyBrown,
+                tint = when {
+                    item.isPaid -> MutedGreen
+                    isCancelledOrRejected -> TerracottaError
+                    else -> EarthyBrown
+                },
                 modifier = Modifier.size(28.dp)
             )
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -75,14 +82,22 @@ fun NotificationCard(
                     item.statusBadge?.let { badge ->
                         Surface(
                             shape = RoundedCornerShape(4.dp),
-                            color = if (item.isPaid) MutedGreen.copy(alpha = 0.16f) else WarmOchre.copy(alpha = 0.16f)
+                            color = when {
+                                item.isPaid -> MutedGreen.copy(alpha = 0.16f)
+                                isCancelledOrRejected -> TerracottaError.copy(alpha = 0.14f)
+                                else -> WarmOchre.copy(alpha = 0.16f)
+                            }
                         ) {
                             Text(
                                 text = badge,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (item.isPaid) MutedGreenDark else WarmOchreDark
+                                color = when {
+                                    item.isPaid -> MutedGreenDark
+                                    isCancelledOrRejected -> TerracottaError
+                                    else -> WarmOchreDark
+                                }
                             )
                         }
                     }

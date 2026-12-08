@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -52,22 +53,31 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import org.umn.utsmap.R
 import org.umn.utsmap.data.dummy.formatRupiah
 import org.umn.utsmap.data.model.Invoice
 import org.umn.utsmap.data.model.Kos
+import org.umn.utsmap.ui.components.KosImagePreview
+import org.umn.utsmap.ui.components.KostellaPullToRefreshBox
 import org.umn.utsmap.ui.components.OwnerBottomBar
+import org.umn.utsmap.ui.components.SyncProgressStrip
+import org.umn.utsmap.ui.components.SyncStatusPill
 import org.umn.utsmap.ui.theme.EarthyBrown
 import org.umn.utsmap.ui.theme.MutedGreen
 import org.umn.utsmap.ui.theme.MutedGreenDark
 import org.umn.utsmap.ui.theme.OutlineBorder
+import org.umn.utsmap.ui.theme.TerracottaError
 import org.umn.utsmap.ui.theme.WarmOchre
 import org.umn.utsmap.ui.theme.WarmOchreDark
 import org.umn.utsmap.util.DateTimeUtils
@@ -81,6 +91,8 @@ fun OwnerBillingScreen(
     onTabSelected: (Int) -> Unit
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val syncState by viewModel.syncState.collectAsStateWithLifecycle()
+    val pendingSyncCount by viewModel.pendingSyncCount.collectAsStateWithLifecycle()
     var showCreateBillSheet by remember { mutableStateOf(false) }
     val totalBilling = (state.totalPaid + state.totalUnpaid).coerceAtLeast(1)
     val paidRatio = (state.totalPaid.toFloat() / totalBilling.toFloat()).coerceIn(0f, 1f)
@@ -94,9 +106,20 @@ fun OwnerBillingScreen(
                         Text(
                             text = "${state.paidCount} lunas · ${state.unpaidCount} belum dibayar",
                             fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
+                },
+                actions = {
+                    SyncStatusPill(
+                        isOnline = syncState.isOnline,
+                        isSyncing = syncState.isSyncing,
+                        isSupabaseConfigured = syncState.isSupabaseConfigured,
+                        pendingSyncCount = pendingSyncCount,
+                        workState = syncState.workState
+                    )
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
             )
@@ -120,103 +143,142 @@ fun OwnerBillingScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
-                .padding(horizontal = 20.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, OutlineBorder)
+            SyncProgressStrip(
+                isSyncing = syncState.isSyncing,
+                workState = syncState.workState
+            )
+            KostellaPullToRefreshBox(
+                isSyncing = syncState.isSyncing,
+                onRefresh = { viewModel.requestManualSync() },
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.TopCenter
             ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Ringkasan Tagihan", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                    Row(
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .widthIn(max = 600.dp)
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Card(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, OutlineBorder)
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Sudah Diterima", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(
-                                text = formatRupiah(state.totalPaid),
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 16.sp,
-                                color = MutedGreenDark
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Ringkasan Tagihan", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Sudah Diterima", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(
+                                        text = formatRupiah(state.totalPaid),
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 16.sp,
+                                        color = MutedGreenDark,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Menunggu Pembayaran", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(
+                                        text = formatRupiah(state.totalUnpaid),
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 16.sp,
+                                        color = WarmOchreDark,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            LinearProgressIndicator(
+                                progress = { paidRatio },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(7.dp),
+                                color = MutedGreen,
+                                trackColor = WarmOchre.copy(alpha = 0.2f)
                             )
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Menunggu Pembayaran", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(
-                                text = formatRupiah(state.totalUnpaid),
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 16.sp,
-                                color = WarmOchreDark
+                                text = "${(paidRatio * 100).toInt()}% tagihan telah lunas",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
-                    LinearProgressIndicator(
-                        progress = { paidRatio },
+
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(7.dp),
-                        color = MutedGreen,
-                        trackColor = WarmOchre.copy(alpha = 0.2f)
-                    )
-                    Text(
-                        text = "${(paidRatio * 100).toInt()}% tagihan telah lunas",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                BILLING_FILTERS.forEach { filter ->
-                    FilterChip(
-                        selected = state.selectedFilter == filter,
-                        onClick = { viewModel.setFilter(filter) },
-                        label = {
-                            Text(
-                                when (filter) {
-                                    "Belum dibayar" -> "Belum dibayar (${state.unpaidCount})"
-                                    "Lunas" -> "Riwayat Lunas (${state.paidCount})"
-                                    else -> "Semua"
-                                }
-                            )
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = EarthyBrown,
-                            selectedLabelColor = Color.White
-                        )
-                    )
-                }
-            }
-
-            if (state.invoices.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ReceiptLong,
-                            contentDescription = null,
-                            tint = EarthyBrown.copy(alpha = 0.55f),
-                            modifier = Modifier.size(48.dp)
-                        )
-                        Text("Belum ada tagihan pada kategori ini", fontWeight = FontWeight.Medium)
+                        BILLING_FILTERS.forEach { filter ->
+                            FilterChip(
+                                selected = state.selectedFilter == filter,
+                                onClick = { viewModel.setFilter(filter) },
+                                label = {
+                                    Text(
+                                        text = when (filter) {
+                                            "Belum dibayar" -> "Belum dibayar (${state.unpaidCount})"
+                                            "Lunas" -> "Riwayat Lunas (${state.paidCount})"
+                                            else -> "Semua"
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = EarthyBrown,
+                                    selectedLabelColor = Color.White
+                                )
+                            )
+                        }
                     }
-                }
-            } else {
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    contentPadding = PaddingValues(bottom = 84.dp)
-                ) {
-                    items(state.invoices, key = { it.invoiceId }) { inv ->
-                        OwnerInvoiceCard(
-                            invoice = inv,
-                            onMarkPaid = { viewModel.markPaidByOwner(inv.invoiceId) }
-                        )
+
+                    if (state.invoices.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState()),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ReceiptLong,
+                                    contentDescription = null,
+                                    tint = EarthyBrown.copy(alpha = 0.55f),
+                                    modifier = Modifier.size(48.dp)
+                                )
+                                Text("Belum ada tagihan pada kategori ini", fontWeight = FontWeight.Medium)
+                            }
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            contentPadding = PaddingValues(bottom = 84.dp)
+                        ) {
+                            items(state.invoices, key = { it.invoiceId }) { inv ->
+                                OwnerInvoiceCard(
+                                    invoice = inv,
+                                    onMarkPaid = { viewModel.markPaidByOwner(inv.invoiceId) }
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -251,6 +313,22 @@ private fun OwnerInvoiceCard(
     onMarkPaid: () -> Unit
 ) {
     val isPaid = invoice.status == "Lunas"
+    val isWaitingVerification = invoice.status == "Menunggu Verifikasi"
+    val isCancelled = invoice.status == "Dibatalkan"
+
+    val statusBg = when {
+        isPaid -> MutedGreen.copy(alpha = 0.16f)
+        isCancelled -> TerracottaError.copy(alpha = 0.14f)
+        isWaitingVerification -> EarthyBrown.copy(alpha = 0.14f)
+        else -> WarmOchre.copy(alpha = 0.16f)
+    }
+    val statusColor = when {
+        isPaid -> MutedGreenDark
+        isCancelled -> TerracottaError
+        isWaitingVerification -> EarthyBrown
+        else -> WarmOchreDark
+    }
+
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
@@ -273,14 +351,14 @@ private fun OwnerInvoiceCard(
                 }
                 Surface(
                     shape = RoundedCornerShape(6.dp),
-                    color = if (isPaid) MutedGreen.copy(alpha = 0.16f) else WarmOchre.copy(alpha = 0.16f)
+                    color = statusBg
                 ) {
                     Text(
                         text = invoice.status,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (isPaid) MutedGreenDark else WarmOchreDark
+                        color = statusColor
                     )
                 }
             }
@@ -290,6 +368,43 @@ private fun OwnerInvoiceCard(
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+
+            if (invoice.paymentProofUri.isNotBlank() && !isCancelled) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    color = EarthyBrown.copy(alpha = 0.08f)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        KosImagePreview(
+                            imageUri = invoice.paymentProofUri,
+                            fallbackResId = R.drawable.kos1,
+                            contentDescription = "Bukti transfer ${invoice.tenantName}",
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(8.dp)),
+                            contentScale = ContentScale.Crop
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Bukti pembayaran diunggah",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = EarthyBrown
+                            )
+                            Text(
+                                text = "Periksa dana masuk sebelum menekan Konfirmasi Lunas",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
 
             HorizontalDivider(color = OutlineBorder)
 
@@ -302,39 +417,61 @@ private fun OwnerInvoiceCard(
                     text = formatRupiah(invoice.totalAmount),
                     fontWeight = FontWeight.Bold,
                     fontSize = 15.sp,
-                    color = if (isPaid) MutedGreenDark else EarthyBrown
-                )
-                if (!isPaid) {
-                    OutlinedButton(
-                        onClick = onMarkPaid,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, MutedGreen),
-                        modifier = Modifier
-                            .height(44.dp)
-                            .testTag("btn_owner_mark_paid_${invoice.invoiceId}")
-                    ) {
-                        Icon(
-                            Icons.Default.CheckCircle,
-                            contentDescription = null,
-                            tint = MutedGreen,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Konfirmasi Lunas", color = MutedGreenDark, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    color = when {
+                        isPaid -> MutedGreenDark
+                        isCancelled -> TerracottaError
+                        else -> EarthyBrown
                     }
-                } else {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Icon(
-                            Icons.Default.CheckCircle,
-                            contentDescription = null,
-                            tint = MutedGreen,
-                            modifier = Modifier.size(16.dp)
-                        )
+                )
+                when {
+                    !isPaid && !isCancelled -> {
+                        OutlinedButton(
+                            onClick = onMarkPaid,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, MutedGreen),
+                            modifier = Modifier
+                                .height(44.dp)
+                                .testTag("btn_owner_mark_paid_${invoice.invoiceId}")
+                        ) {
+                            Icon(
+                                Icons.Default.CheckCircle,
+                                contentDescription = null,
+                                tint = MutedGreen,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Konfirmasi Lunas",
+                                color = MutedGreenDark,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    isPaid -> {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Icon(
+                                Icons.Default.CheckCircle,
+                                contentDescription = null,
+                                tint = MutedGreen,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Terverifikasi",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MutedGreenDark
+                            )
+                        }
+                    }
+                    else -> {
                         Text(
-                            text = "Terverifikasi",
+                            text = "Dibatalkan",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = MutedGreenDark
+                            color = TerracottaError
                         )
                     }
                 }

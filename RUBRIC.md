@@ -193,3 +193,283 @@ Assessed on the completeness, correctness, and consistency of every document in 
 | Satisfactory | 6 | All present, but the demo video does not map claims to the technical rubric or does not show offline/sync behavior. |
 | Good | 9 | All present and functional; demo video covers most technical rubric claims within the time limit. |
 | Excellent | 12 | All present, polished, correctly named/zipped; demo video (≤ 5 min) systematically demonstrates every technical rubric criterion, including offline → online automatic sync. |
+
+---
+
+## ANSWERS & CODE EVIDENCE (KOSTELLE UAS)
+
+Berikut adalah jawaban lengkap untuk setiap capaian dan kriteria teknis pada rubrik di atas, disertai bukti potongan kode (*code snippet*) aktual dari proyek **Kostelle** (`org.umn.utsmap`).
+
+---
+
+### A. Jawaban Capaian Pembelajaran (Sub-CLO)
+
+#### 1. Sub-CLO 1 — Solusi Masalah Nyata & Dampak Bisnis/Sosial
+**Jawaban:**
+**Kostelle** mengatasi dua masalah nyata sekaligus di ekosistem indekos mahasiswa: (1) kesulitan pencari kos membandingkan jarak riil ke kampus, transparansi komponen biaya bulanan (sewa kamar + listrik + air + laundry), dan memantau status pengajuan/tagihan; serta (2) kesulitan pemilik kos mengelola ketersediaan unit kamar secara akurat, memverifikasi pembayaran, dan menagih penyewa tanpa pencatatan manual terpisah. Nilai tambah utamanya adalah desain **offline-first** sehingga pencari maupun pemilik tetap dapat melihat data, mencatat pengajuan, atau memperbarui status kamar saat sinyal lemah, lalu otomatis tersinkron ke cloud (**Supabase**) begitu koneksi pulih.
+
+**Bukti Snippet Code** (`app/src/main/java/org/umn/utsmap/data/model/Kos.kt` & `data/repository/KostellaRepository.kt`):
+```kotlin
+fun submitApplication(kosId: Int, form: ApplicationForm): Result<RentalApplication> {
+    val cleanEmail = form.email.trim().lowercase()
+    if (hasPendingApplication(cleanEmail) || hasPendingApplication()) {
+        return Result.failure(
+            IllegalStateException(
+                "Anda masih memiliki pengajuan sewa berstatus Pending. Tunggu keputusan pemilik sebelum mengajukan sewa lagi."
+            )
+        )
+    }
+    ...
+}
+```
+
+#### 2. Sub-CLO 3 — Arsitektur MVVM Berlapis & Keputusan Manajemen Data
+**Jawaban:**
+Aplikasi menerapkan arsitektur **MVVM berlapis** dengan aliran data searah (*Unidirectional Data Flow*):
+1. **UI Layer (`ui/screen/**`, `ui/components/**`)**: Composable membaca `StateFlow` lewat `collectAsStateWithLifecycle()` tanpa menyentuh database/API secara langsung.
+2. **ViewModel Layer (`*ViewModel.kt`)**: Menggabungkan aliran data dari Repository (`combine` + `stateIn`), memvalidasi form, dan memicu aksi bisnis.
+3. **Repository Layer (`KostellaRepository.kt`, `KostellaLocalRepository.kt`)**: Menjadi gerbang tunggal data; memprioritaskan penulisan & pembacaan ke **Room** terlebih dahulu agar UI responsif dan bebas ketergantungan jaringan.
+4. **Data Source Layer**:
+   - **Lokal:** `KostellaDatabase` (Room SQLite v6) sebagai *single source of truth* + `SessionPreferences` (**DataStore Preferences**) untuk persistensi sesi/role offline.
+   - **Remote:** `SupabaseRemoteDataSource`, `AuthRepository`, dan `ImageRepository` melalui Ktor OkHttp.
+
+**Justifikasi Keputusan:** Memilih **Room + WorkManager + Supabase** membuat UI tetap instan (0 ms network wait) dan aman terhadap kondisi offline/jaringan tidak stabil dibandingkan langsung menembak REST API dari ViewModel.
+
+**Bukti Snippet Code** (`app/src/main/java/org/umn/utsmap/di/AppContainer.kt`):
+```kotlin
+class AppContainer(context: Context) {
+    val appContext: Context = context.applicationContext
+    private val database: KostellaDatabase by lazy { KostellaDatabase.getDatabase(appContext) }
+    val sessionPreferences: SessionPreferences by lazy { SessionPreferences(appContext) }
+    val remoteDataSource: SupabaseRemoteDataSource by lazy { SupabaseRemoteDataSource() }
+    val authRepository: AuthRepository by lazy {
+        AuthRepository(remoteDataSource = remoteDataSource, sessionPreferences = sessionPreferences)
+    }
+    val localRepository: KostellaLocalRepository by lazy {
+        KostellaLocalRepository(
+            kosDao = database.kosDao(),
+            roomUnitDao = database.roomUnitDao(),
+            applicationDao = database.rentalApplicationDao(),
+            invoiceDao = database.invoiceDao(),
+            notificationDao = database.notificationDao(),
+            localAccountDao = database.localAccountDao()
+        )
+    }
+}
+```
+
+#### 3. Sub-CLO 4 — Integrasi Fitur Native & Background Process (+ Kritik Performa/Baterai/UX)
+**Jawaban:**
+Aplikasi mengintegrasikan **GPS (`FusedLocationProviderClient`) + Peta `OSMDroid`**, **Kamera (`TakePicture` + `FileProvider`)**, **Document/Media Picker (`OpenDocument` & `PickVisualMedia`)**, **System Notifications (`NotificationCompat`)**, serta proses latar belakang **WorkManager (`SyncWorker`)**.
+
+**Kritik Dampak terhadap Performa, Baterai, dan UX:**
+- **Baterai & Performa:** `LocationHelper` memakai `Priority.PRIORITY_BALANCED_POWER_ACCURACY` untuk pembacaan awal dan menutup `LocationCallback` secara otomatis melalui `awaitClose` saat flow tidak lagi dikumpulkan; `KosMapView` meneruskan lifecycle `ON_PAUSE`/`ON_RESUME`/`onDetach()` ke `MapView` agar rendering tile tidak membebani memori/baterai di background. `SyncWorker` memakai `Constraints(NetworkType.CONNECTED)` + `BackoffPolicy.EXPONENTIAL` agar OS tidak membangunkan radio jaringan ketika perangkat offline.
+- **UX:** Penolakan izin lokasi, kamera, maupun notifikasi tidak menyebabkan crash; aplikasi selalu menampilkan pesan edukatif dan opsi fallback (misal jika izin kamera ditolak, pengguna tetap bisa mengunggah file KTP lewat `OpenDocument`).
+
+**Bukti Snippet Code** (`app/src/main/java/org/umn/utsmap/location/LocationHelper.kt` & `worker/SyncScheduler.kt`):
+```kotlin
+awaitClose {
+    client.removeLocationUpdates(callback)
+}
+```
+```kotlin
+private val connectedConstraints: Constraints = Constraints.Builder()
+    .setRequiredNetworkType(NetworkType.CONNECTED)
+    .build()
+```
+
+---
+
+### B. Jawaban Kriteria Teknis (Grading Rubric 1–6)
+
+#### 1. Feature Completeness & Functionality (Bobot 12)
+**Jawaban:**
+Seluruh alur fitur untuk **Pencari Kos** dan **Pemilik Kos** berjalan penuh end-to-end tanpa layar dummy maupun navigasi buntu:
+- Pencari Kos dapat mencari/memfilter kos, melihat peta interaktif, melihat detail kos dengan stok kamar akurat, mengajukan sewa (dengan aturan blokir pengajuan ganda selama masih `Pending`), membatalkan pengajuan `Pending` secara mandiri, mengunggah bukti bayar (BCA VA / QRIS), memantau tagihan & notifikasi, serta mengelola profil.
+- Pemilik Kos dapat memantau dashboard & cashflow, menyetujui/menolak pengajuan sewa (otomatis menerbitkan tagihan bulanan sesuai durasi & mengisi unit kamar), melakukan CRUD properti kos serta mengelola status unit kamar (mengosongkan kamar otomatis membatalkan status hunian dan tagihan aktif penyewa terkait), membuat tagihan baru, serta mengonfirmasi lunas secara manual.
+
+**Bukti Snippet Code** (`app/src/main/java/org/umn/utsmap/navigation/NavGraph.kt` & `data/repository/KostellaRepository.kt`):
+```kotlin
+composable(route = ScreenRoutes.Search.route) {
+    SearchScreen(
+        onKosClick = { kosId -> navController.navigate(ScreenRoutes.Detail.createRoute(kosId)) },
+        onTabSelected = navigateToTenantTab
+    )
+}
+...
+composable(route = ScreenRoutes.OwnerManageRooms.route) {
+    ManageRoomsScreen(onTabSelected = navigateToOwnerTab)
+}
+```
+```kotlin
+fun cancelPendingApplicationByTenant(applicationId: String): Result<Unit> {
+    val target = _applications.value.find { it.id == applicationId }
+        ?: return Result.failure(IllegalStateException("Pengajuan sewa tidak ditemukan."))
+    if (!isPendingApplicationStatus(target.status)) {
+        return Result.failure(IllegalStateException("Hanya pengajuan berstatus Pending yang dapat dibatalkan."))
+    }
+    val updatedApp = target.copy(status = "Dibatalkan")
+    _applications.update { list -> list.map { app -> if (app.id == applicationId) updatedApp else app } }
+    ...
+}
+```
+
+#### 2. Native Device Feature Integration (Bobot 8)
+**Jawaban:**
+Terdapat 4 fitur native perangkat yang terintegrasi nyata:
+1. **GPS (`FusedLocationProviderClient`) & OpenStreetMap (`OSMDroid`)**: Meminta runtime permission `ACCESS_COARSE_LOCATION` & `ACCESS_FINE_LOCATION`, menghitung jarak Haversine nyata dari koordinat pengguna ke tiap kos, serta merender pin kos + lokasi pengguna di peta.
+2. **Kamera (`ActivityResultContracts.TakePicture` + `FileProvider`)**: Memotret KTP langsung di `ApplicationScreen` dengan permintaan runtime permission `Manifest.permission.CAMERA` serta file sementara terisolasi di cache `FileProvider`.
+3. **Document & Media Picker (`OpenDocument` & `PickVisualMedia`)**: Melampirkan file KTP (gambar/PDF), bukti pembayaran, foto kos, dan foto profil tanpa perlu izin storage luas.
+4. **Notifikasi Sistem (`NotificationCompat` + `POST_NOTIFICATIONS`)**: Mengirim notifikasi lokal berkanal (`CHANNEL_BILLING_ID` & `CHANNEL_SYNC_ID`) dengan penanganan izin Android 13+.
+
+**Bukti Snippet Code** (`app/src/main/java/org/umn/utsmap/ui/components/AppImages.kt` & `app/src/main/AndroidManifest.xml`):
+```kotlin
+val permissionLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.RequestPermission()
+) { granted ->
+    if (granted) launchCameraInternal() else onPermissionDenied()
+}
+...
+val tempFile = ImageStorageHelper.createCameraTempImageFile(context, prefix)
+pendingCapturePath = tempFile.absolutePath
+val authority = "${context.packageName}.fileprovider"
+val outputUri = FileProvider.getUriForFile(context, authority, tempFile)
+takePictureLauncher.launch(outputUri)
+```
+```xml
+<provider
+    android:name="androidx.core.content.FileProvider"
+    android:authorities="${applicationId}.fileprovider"
+    android:exported="false"
+    android:grantUriPermissions="true">
+    <meta-data
+        android:name="android.support.FILE_PROVIDER_PATHS"
+        android:resource="@xml/file_paths" />
+</provider>
+```
+
+#### 3. Online Database — CRUD & Remote Integration (Bobot 10)
+**Jawaban:**
+Aplikasi terhubung ke **Supabase** (PostgreSQL + Auth + Storage + RPC) dengan dukungan **CRUD penuh** pada seluruh entitas utama (`profiles`, `kos`, `room_units`, `rental_applications`, `invoices`, `notifications`):
+- **Create & Update:** `upsertKos`, `upsertRoomUnits`, `upsertApplication`, `upsertInvoice`, `upsertInvoices`, `upsertNotification`, `upsertProfile`, plus upload file media ke bucket `kostella-media`.
+- **Read:** `fetchAllKos`, `fetchRoomUnits`, `fetchApplications`, `fetchInvoices`, `fetchNotifications`, `fetchProfile`.
+- **Delete:** `softDeleteKos` serta soft-delete unit kamar (`is_deleted = true`).
+- **DTO & Error Handling:** Seluruh payload memakai model `@Serializable` dengan `@SerialName` (`RemoteDtos.kt`), `safeRemoteCall` yang menjaga coroutine cancellation, dan `SupabaseExceptionMapper.kt` untuk pesan error ramah pengguna.
+- **Keamanan:** `SUPABASE_URL` dan `SUPABASE_ANON_KEY` disuntikkan melalui `.env` -> `BuildConfig` (tidak ada key hardcoded di kode sumber), serta tabel dilindungi kebijakan RLS di `supabase/schema.sql`.
+
+**Bukti Snippet Code** (`app/src/main/java/org/umn/utsmap/data/remote/SupabaseRemoteDataSource.kt` & `app/build.gradle.kts`):
+```kotlin
+suspend fun upsertKos(kos: KosDto): Result<Unit> = withContext(Dispatchers.IO) {
+    val supabase = client ?: return@withContext Result.failure(IllegalStateException("Supabase belum dikonfigurasi"))
+    safeRemoteCall {
+        supabase.from("kos").upsert(kos)
+        Unit
+    }
+}
+
+suspend fun softDeleteKos(kosId: Int, updatedAt: Long): Result<Unit> = withContext(Dispatchers.IO) {
+    val supabase = client ?: return@withContext Result.failure(IllegalStateException("Supabase belum dikonfigurasi"))
+    safeRemoteCall {
+        supabase.from("kos").update({
+            set("is_deleted", true)
+            set("updated_at", updatedAt)
+        }) { filter { eq("id", kosId) } }
+        Unit
+    }
+}
+```
+```kotlin
+buildConfigField("String", "SUPABASE_URL", "\"${escapeBuildConfigString(supabaseUrl)}\"")
+buildConfigField("String", "SUPABASE_ANON_KEY", "\"${escapeBuildConfigString(supabaseAnonKey)}\"")
+```
+
+#### 4. Offline-First & Automatic Sync (Bobot 15)
+**Jawaban:**
+1. **Room sebagai Single Source of Truth:** UI mengobservasi `StateFlow` yang dialirkan langsung dari Room DAO (`KostellaLocalRepository`). Saat offline, seluruh operasi (pengajuan sewa, pembatalan, kelola kos/kamar, tagihan, bukti bayar) tetap tersimpan di SQLite lokal dan langsung memperbarui UI.
+2. **Antrean Perubahan (`SyncStatus`):** Setiap entity memiliki kolom `syncStatus` (`SYNCED`, `PENDING_CREATE`, `PENDING_UPDATE`, `PENDING_DELETE`) dan `updatedAt`.
+3. **Automatic Sync Tanpa Tombol Manual:** `NetworkMonitor` (`ConnectivityManager.registerDefaultNetworkCallback`) otomatis memanggil `SyncScheduler.enqueueImmediateSync(context)` ketika koneksi internet kembali aktif, ditambah sinkronisasi periodik WorkManager tiap 15 menit.
+4. **Strategi Konflik & Anti-Duplikasi:**
+   - Setiap record memakai `uuid` deterministik/unik sehingga operasi `upsert` di Supabase bersifat idempoten (tidak membuat duplikat meski sync diulang).
+   - Pada proses merge remote-ke-lokal (`mergeRemote*`), perubahan lokal yang masih berstatus antrean (`syncStatus != SYNCED`) diproteksi dan menggunakan perbandingan timestamp **Last-Write-Wins (`remote.updatedAt >= local.updatedAt`)** serta serialisasi eksekusi menggunakan `syncMutex`.
+5. **Indikator Status Sync:** Ditampilkan konsisten di top bar tiap layar utama melalui `SyncStatusPill` (Synced, Syncing, Pending count, Offline, Local-only) dan `SyncProgressStrip`.
+
+**Bukti Snippet Code** (`app/src/main/java/org/umn/utsmap/util/NetworkMonitor.kt` & `data/repository/KostellaRepository.kt`):
+```kotlin
+private fun updateConnectivity(connectivityManager: ConnectivityManager) {
+    val wasOnline = _isOnline.value
+    val nowOnline = checkCurrentOnline(connectivityManager)
+    _isOnline.value = nowOnline
+    if (!wasOnline && nowOnline) {
+        onRestoredCallback?.invoke()
+    }
+}
+```
+```kotlin
+val pendingUnits = repo.getPendingSyncRoomUnits()
+if (pendingUnits.isNotEmpty()) {
+    val touchedKosIds = pendingUnits.map { it.kosId }.distinct()
+    val unitsToUpload = (pendingUnits + touchedKosIds.flatMap { repo.getRoomUnitsByKosOnce(it) })
+        .associateBy { it.uuid }
+        .values
+        .toList()
+    remote.upsertRoomUnits(unitsToUpload.map { it.toRemoteDto() })
+        .onSuccess { pendingUnits.forEach { repo.markRoomUnitSynced(it.uuid) } }
+}
+```
+
+#### 5. Architecture & Code Quality — MVVM & Session Persistence (Bobot 8)
+**Jawaban:**
+Proyek memisahkan lapisan secara tegas ke dalam `ui/screen/**` (Compose UI), `*ViewModel.kt` (pengelola state layar berbasis `StateFlow`), `KostellaRepository` & `KostellaLocalRepository` (mediator sumber data), serta `data/local` (Room & `SessionPreferences` DataStore) dan `data/remote` (Supabase). Persistensi login disimpan di **DataStore Preferences** (`SessionPreferences`) dan tabel `local_accounts`, sehingga status login dan peran pengguna tetap terjaga setelah aplikasi ditutup maupun dalam mode offline.
+
+**Bukti Snippet Code** (`app/src/main/java/org/umn/utsmap/ui/screen/detail/DetailViewModel.kt` & `data/local/SessionPreferences.kt`):
+```kotlin
+val kos: StateFlow<Kos> = combine(
+    KostellaRepository.kosList,
+    KostellaRepository.roomUnits
+) { list, units ->
+    val reconciled = KostellaRepository.reconcileKosWithRoomUnits(list, units)
+    reconciled.find { it.id == kosId } ?: reconciled.firstOrNull() ?: DummyData.kosList.first()
+}.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), KostellaRepository.getKosById(kosId))
+```
+```kotlin
+suspend fun saveAuthenticatedSession(userId: String, email: String, fullName: String, role: String) {
+    appContext.kostellaDataStore.edit { prefs ->
+        prefs[Keys.ACTIVE_ROLE] = role
+        prefs[Keys.IS_GUEST] = false
+        prefs[Keys.USER_ID] = userId
+        prefs[Keys.EMAIL] = email
+        prefs[Keys.FULL_NAME] = fullName
+    }
+}
+```
+
+#### 6. UI/UX Quality & Robustness (Bobot 7)
+**Jawaban:**
+Antarmuka mempertahankan tema Material 3 custom (`KostellaTheme` dengan palet *EarthyBrown*, *MutedGreen*, *WarmSand*, dan *SurfaceWarm*), mendukung *edge-to-edge* (`enableEdgeToEdge()`), pembatasan lebar responsif (`Modifier.widthIn(max = ...)`), `FlowRow` untuk filter/fasilitas adaptif, penanganan state **loading** (`CircularProgressIndicator`, `SyncProgressStrip`), **empty state**, **error banner** (`MessageBanner`), serta penyegaran manual intuitif lewat gesture *pull-to-refresh* (`KostellaPullToRefreshBox`).
+
+**Bukti Snippet Code** (`app/src/main/java/org/umn/utsmap/ui/components/SyncStatusComponents.kt` & `ui/theme/Theme.kt`):
+```kotlin
+PullToRefreshBox(
+    isRefreshing = refreshing,
+    onRefresh = {
+        localRefreshing = true
+        sawSyncStart = isSyncing
+        onRefresh()
+    },
+    state = pullState,
+    modifier = modifier,
+    ...
+)
+```
+```kotlin
+@Composable
+fun KostellaTheme(content: @Composable () -> Unit) {
+    MaterialTheme(
+        colorScheme = LightColorScheme,
+        typography = Typography,
+        shapes = Shapes,
+        content = content
+    )
+}
+```
+

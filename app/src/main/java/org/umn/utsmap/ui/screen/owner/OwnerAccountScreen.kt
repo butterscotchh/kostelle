@@ -217,7 +217,7 @@ fun OwnerAccountScreen(
                     modifier = Modifier.weight(1f)
                 )
                 StatSummaryCard(
-                    label = "Menunggu ACC",
+                    label = "Pending",
                     value = state.pendingApplications.toString(),
                     modifier = Modifier.weight(1f)
                 )

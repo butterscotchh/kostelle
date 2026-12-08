@@ -84,6 +84,9 @@ fun PaymentScreen(
     val coroutineScope = rememberCoroutineScope()
     val inv = viewModel.invoice
     val isPaid = viewModel.paymentStatus == "Lunas"
+    val isWaitingVerification = viewModel.paymentStatus == "Menunggu Verifikasi"
+    val isCancelled = viewModel.paymentStatus == "Dibatalkan"
+    val canPay = !isPaid && !isWaitingVerification && !isCancelled
 
     val pickProofImage = rememberImageUploadLauncher(
         folder = "payments",
@@ -129,18 +132,26 @@ fun PaymentScreen(
                 ) {
                     Button(
                         onClick = {
-                            Toast.makeText(context, "Memproses pembayaran...", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "Mengirim konfirmasi pembayaran...", Toast.LENGTH_SHORT).show()
                             viewModel.payNow(onSuccess = onPaymentSuccess)
                         },
-                        enabled = !viewModel.isLoading && !isPaid,
+                        enabled = !viewModel.isLoading && canPay,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(50.dp)
                             .testTag("btn_bayar_sekarang"),
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = if (isPaid) MutedGreen else EarthyBrown,
-                            disabledContainerColor = if (isPaid) MutedGreen.copy(alpha = 0.7f) else EarthyBrown.copy(alpha = 0.6f)
+                            containerColor = when {
+                                isPaid -> MutedGreen
+                                isWaitingVerification -> WarmOchreDark
+                                else -> EarthyBrown
+                            },
+                            disabledContainerColor = when {
+                                isPaid -> MutedGreen.copy(alpha = 0.7f)
+                                isWaitingVerification -> WarmOchreDark.copy(alpha = 0.8f)
+                                else -> OutlineBorder
+                            }
                         )
                     ) {
                         when {
@@ -151,14 +162,20 @@ fun PaymentScreen(
                                     strokeWidth = 2.dp
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
-                                Text(text = "Memproses...", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                Text(text = "Mengirim...", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
                             }
                             isPaid -> {
                                 Text(text = "Tagihan Lunas", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
                             }
+                            isWaitingVerification -> {
+                                Text(text = "Menunggu Verifikasi Pemilik", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                            }
+                            isCancelled -> {
+                                Text(text = "Tagihan Dibatalkan", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                            }
                             else -> {
                                 Text(
-                                    text = "Bayar Sekarang · ${formatRupiah(inv.totalAmount)}",
+                                    text = "Kirim Pembayaran · ${formatRupiah(inv.totalAmount)}",
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White
@@ -182,22 +199,30 @@ fun PaymentScreen(
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),
-                color = MutedGreen.copy(alpha = 0.14f)
+                color = when {
+                    isWaitingVerification -> WarmOchre.copy(alpha = 0.16f)
+                    else -> MutedGreen.copy(alpha = 0.14f)
+                }
             ) {
                 Row(
                     modifier = Modifier.padding(12.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MutedGreen)
+                    Icon(
+                        imageVector = if (isWaitingVerification) Icons.Default.Info else Icons.Default.CheckCircle,
+                        contentDescription = null,
+                        tint = if (isWaitingVerification) WarmOchreDark else MutedGreen
+                    )
                     Text(
-                        text = if (isPaid) {
-                            "Pembayaran ${inv.kosName} (Kamar ${inv.roomNumber}) telah dikonfirmasi dan berstatus Lunas."
-                        } else {
-                            "Pengajuan ${inv.tenantName} disetujui. Kamar ${inv.roomNumber} di ${inv.kosName} siap ditempati (${inv.period})."
+                        text = when {
+                            isPaid -> "Pembayaran ${inv.kosName} (Kamar ${inv.roomNumber}) telah dikonfirmasi dan berstatus Lunas."
+                            isWaitingVerification -> "Bukti pembayaran sudah dikirim. Menunggu konfirmasi lunas dari pemilik kos."
+                            isCancelled -> "Tagihan ini telah dibatalkan karena hunian kamar dikosongkan."
+                            else -> "Pengajuan ${inv.tenantName} disetujui. Kamar ${inv.roomNumber} di ${inv.kosName} siap ditempati (${inv.period})."
                         },
                         fontSize = 12.sp,
-                        color = MutedGreenDark,
+                        color = if (isWaitingVerification) WarmOchreDark else MutedGreenDark,
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier.weight(1f)
                     )
@@ -394,7 +419,7 @@ fun PaymentScreen(
                             contentScale = ContentScale.Crop
                         )
                     }
-                    if (!isPaid) {
+                    if (canPay) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -431,7 +456,11 @@ fun PaymentScreen(
                         }
                     } else if (viewModel.paymentProofUri.isBlank()) {
                         Text(
-                            text = "Pembayaran telah diverifikasi tanpa lampiran gambar.",
+                            text = if (isWaitingVerification) {
+                                "Konfirmasi pembayaran dikirim tanpa lampiran gambar."
+                            } else {
+                                "Pembayaran telah diproses tanpa lampiran gambar."
+                            },
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -451,7 +480,7 @@ fun PaymentScreen(
                 ) {
                     Icon(Icons.Default.Info, contentDescription = null, tint = EarthyBrown)
                     Text(
-                        text = "Pastikan nominal pembayaran sesuai tagihan. Status akan langsung diperbarui di menu Tagihan.",
+                        text = "Setelah mengirim pembayaran, pemilik kos akan memverifikasi dan mengonfirmasi status lunas tagihan Anda.",
                         fontSize = 12.sp,
                         color = EarthyBrown,
                         fontWeight = FontWeight.Medium,
